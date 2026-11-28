@@ -15,7 +15,7 @@ AirTouch is a Windows hand-gesture controller built with OpenCV, MediaPipe, and 
 | `OPEN_PALM` | Hide preview, reveal Windows desktop, and pop out the 3D navy app launcher |
 | Rotate / tilt `OPEN_PALM` left or right | Revolve / orbit the 10 3D app cards around the ring |
 | `POINTING` | Move the smooth adaptive air cursor and elevate hovered app cards in 3D |
-| Half-curl index finger (`INDEX_CURL`) while pointing | Anchor cursor steady on target and send one clean left click (replaces middle-finger click) |
+| Raise thumb (`THUMBS_UP`, other 4 fingers folded) | Anchor cursor steady on target and send one clean left click / open hovered app |
 | Calibrated `PINCH` while pointing | Also sends one native left click at the current cursor position |
 | Stable physical mouse click | Select the clicked app tile as a fallback |
 | `FIST` | Hide the preview and launcher, then enter desktop mode; camera tracking continues |

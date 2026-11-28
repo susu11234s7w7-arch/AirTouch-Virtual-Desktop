@@ -148,8 +148,9 @@ class AirTouchController(QObject):
         self.last_tracking = None
         self.last_hover = None
         self.last_stable_gesture = None
-        self.last_index_curl_active = False
+        self.last_thumbs_press_active = False
         self.last_orbit_angle = 0.0
+        self.last_valid_cursor_xy = None
         self.is_shutting_down = False
         self._desktop_executor = None
 
@@ -227,12 +228,12 @@ class AirTouchController(QObject):
             self.last_stable_gesture = stable
             self.log.record("STABLE_GESTURE", stable)
 
-        index_curl_active = bool(frame.get("index_curl_active", False))
-        if index_curl_active != self.last_index_curl_active:
-            self.last_index_curl_active = index_curl_active
+        thumbs_press_active = bool(frame.get("thumbs_press_active", False))
+        if thumbs_press_active != self.last_thumbs_press_active:
+            self.last_thumbs_press_active = thumbs_press_active
             self.log.record(
-                "INDEX_CURL_STATE",
-                "HALF_CURLED" if index_curl_active else "STRAIGHT",
+                "THUMBS_UP_STATE",
+                "RAISED" if thumbs_press_active else "RELEASED",
             )
 
         result = self.state_machine.process_frame(
@@ -246,9 +247,14 @@ class AirTouchController(QObject):
             self.log.record("STATE_TRANSITION", f"{self.last_mode.value} -> {result['mode']}")
             self.last_mode = self.state_machine.mode
 
+        if result["cursor_xy"] is not None:
+            self.last_valid_cursor_xy = result["cursor_xy"]
+        elif not tracking or stable in ("FIST", "OPEN_PALM", "TWO_HANDS_OPEN_PALM"):
+            self.last_valid_cursor_xy = None
+
         click_sources = []
-        if frame.get("index_click_triggered", False):
-            click_sources.append("INDEX_HALF_CURL")
+        if frame.get("thumbs_click_triggered", False):
+            click_sources.append("THUMBS_UP")
         if frame.get("pinch_triggered", False):
             click_sources.append("CALIBRATED_PINCH")
         if click_sources:
@@ -257,13 +263,14 @@ class AirTouchController(QObject):
                 InteractionMode.LAUNCHER_VISIBLE,
                 InteractionMode.APP_HOVER,
             )
+            click_point = result["cursor_xy"] or self.last_valid_cursor_xy
             click_allowed = (
                 tracking
                 and click_mode
-                and result["cursor_xy"] is not None
+                and click_point is not None
             )
             if click_allowed:
-                point = result["cursor_xy"]
+                point = click_point
                 move_system_cursor(
                     point,
                     screen_origin=(self.screen_geometry.x(), self.screen_geometry.y()),
@@ -298,7 +305,7 @@ class AirTouchController(QObject):
             self.launcher.set_air_state(result["hovered_app"], result["dwell_ready"])
 
         cursor_active = (
-            stable in ("POINTING", "INDEX_CURL", "PINCH", "PEACE")
+            stable in ("POINTING", "THUMBS_UP", "INDEX_CURL", "PINCH", "PEACE")
             and tracking
             and self.state_machine.mode in (
                 InteractionMode.DESKTOP_MODE,
@@ -326,13 +333,13 @@ class AirTouchController(QObject):
                 self.launcher.set_status(f"Opening {app.label}...")
             elif result["dwell_ready"]:
                 label = self.state_machine.apps[result["hovered_app"]].label
-                self.launcher.set_status(f"{label} highlighted — half-curl index finger to click")
+                self.launcher.set_status(f"{label} highlighted — raise thumb (THUMBS_UP) to click")
             elif result["hovered_app"] is not None:
                 label = self.state_machine.apps[result["hovered_app"]].label
-                self.launcher.set_status(f"{label} — half-curl index finger to click")
+                self.launcher.set_status(f"{label} — raise thumb (THUMBS_UP) to click")
             elif result["hovered_app"] is None:
                 self.launcher.set_status(
-                    "Rotate palm to orbit apps • Point & half-curl index to click"
+                    "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
                 )
 
         self._apply_actions(result["actions"], result["selected_app"])
@@ -356,7 +363,7 @@ class AirTouchController(QObject):
             elif action == "SHOW_LAUNCHER":
                 self.air_cursor.hide_cursor()
                 self.launcher.set_status(
-                    "Rotate palm to orbit apps • Point & half-curl index to click"
+                    "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
                 )
                 self.launcher.set_orbit_angle(self.state_machine.orbit_angle)
                 self.launcher.show_animated()

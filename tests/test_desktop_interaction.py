@@ -241,6 +241,15 @@ class TestDesktopInteractionStateMachine(unittest.TestCase):
         self.assertEqual(curled["actions"], [])
         self.assertTrue(self.machine.launcher_visible)
 
+    def test_thumbs_up_anchors_cursor_without_hiding_launcher(self):
+        self.machine.process_frame("OPEN_PALM", now=1.0)
+        pointed = self._point(self.machine, "telegram", 2.0)
+        thumbs = self.machine.process_frame("THUMBS_UP", pointer_norm=(0.1, 0.9), now=2.05)
+        self.assertEqual(thumbs["cursor_xy"], pointed["cursor_xy"])
+        self.assertEqual(thumbs["hovered_app"], "telegram")
+        self.assertEqual(thumbs["actions"], [])
+        self.assertTrue(self.machine.launcher_visible)
+
 
 if __name__ == "__main__":
     unittest.main()

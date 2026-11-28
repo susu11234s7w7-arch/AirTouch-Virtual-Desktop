@@ -12,8 +12,8 @@ from PySide6.QtGui import QImage
 from vision_engine.gesture_recognition import GestureRecognition
 from vision_engine.gesture_stabilizer import GESTURE_STABILIZATION, GestureStabilizer
 from vision_engine.hand_tracker import HandTracker
-from vision_engine.index_curl_click import IndexCurlClickDetector
 from vision_engine.pinch_calibrator import PinchCalibrationConfig, PinchCalibrator
+from vision_engine.thumbs_up_click import ThumbsUpClickDetector
 
 
 def is_open_palm_recognition(recognition):
@@ -76,7 +76,7 @@ class CameraWorker(QThread):
             self.logEvent.emit("HAND_TRACKER", "MediaPipe VIDEO task ready")
             recognizer = GestureRecognition()
             secondary_recognizer = GestureRecognition()
-            index_click_detector = IndexCurlClickDetector()
+            thumbs_click_detector = ThumbsUpClickDetector()
             stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
             pinch_config = (
                 PinchCalibrationConfig.load(self.pinch_config_path)
@@ -129,15 +129,14 @@ class CameraWorker(QThread):
                 pinch_active = False
                 pinch_clicked = False
                 pinch_ratio = None
-                index_click_triggered = False
-                index_curl_active = False
+                thumbs_click_triggered = False
+                thumbs_press_active = False
 
                 if tracking:
                     hand = hands[0]
                     recognition = recognizer.recognize(hand)
                     raw_gesture = recognition["gesture"]
                     finger_states = recognition.get("finger_states", {})
-                    finger_geometry = recognition.get("finger_geometry", {})
 
                     both_open_palms = False
                     if len(hands) >= 2:
@@ -155,23 +154,22 @@ class CameraWorker(QThread):
                     )
 
                     if both_open_palms:
-                        index_click_detector.reset()
+                        thumbs_click_detector.reset()
                         pinch_calibrator.update(None, now=now)
                         pinch_pending = False
                         effective_raw = "TWO_HANDS_OPEN_PALM"
                     else:
-                        index_click = index_click_detector.update(
-                            finger_states,
-                            finger_geometry=finger_geometry,
+                        thumbs_click = thumbs_click_detector.update(
+                            raw_gesture,
                             tracking_available=True,
                             now=now,
                         )
-                        index_click_triggered = index_click["click_triggered"]
-                        index_curl_active = index_click["press_active"]
-                        if index_click_triggered:
+                        thumbs_click_triggered = thumbs_click["click_triggered"]
+                        thumbs_press_active = thumbs_click["press_active"]
+                        if thumbs_click_triggered:
                             self.logEvent.emit(
-                                "INDEX_CURL_CLICK",
-                                "index cursor click; index finger half-curled",
+                                "THUMBS_UP_CLICK",
+                                "index cursor click; thumb raised with remaining fingers folded",
                             )
 
                         other_open = any(
@@ -188,10 +186,7 @@ class CameraWorker(QThread):
                         pinch_ratio = pinch_result.get("pinch_ratio")
                         pointer_norm = (float(hand[8].x), float(hand[8].y))
 
-                        if index_curl_active and raw_gesture in ("FIST", "UNKNOWN"):
-                            effective_raw = "INDEX_CURL"
-                        else:
-                            effective_raw = "PINCH" if pinch_active else raw_gesture
+                        effective_raw = "PINCH" if pinch_active else raw_gesture
 
                         if raw_gesture == "PINCH" and not pinch_active:
                             effective_raw = "UNKNOWN"
@@ -214,8 +209,8 @@ class CameraWorker(QThread):
                 else:
                     recognizer.recognize(None)
                     secondary_recognizer.classifier.reset()
-                    index_click_detector.update(
-                        None, tracking_available=False, now=now
+                    thumbs_click_detector.update(
+                        "UNKNOWN", tracking_available=False, now=now
                     )
                     pinch_result = pinch_calibrator.update(None, now=now)
                     pinch_pending = False
@@ -250,8 +245,8 @@ class CameraWorker(QThread):
                         "pinch_active": pinch_active,
                         "pinch_triggered": pinch_clicked,
                         "pinch_ratio": pinch_ratio,
-                        "index_click_triggered": index_click_triggered,
-                        "index_curl_active": index_curl_active,
+                        "thumbs_click_triggered": thumbs_click_triggered,
+                        "thumbs_press_active": thumbs_press_active,
                         "elapsed": now - started,
                     }
                 )

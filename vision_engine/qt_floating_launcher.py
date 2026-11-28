@@ -76,7 +76,7 @@ class FloatingLauncherWindow(QWidget):
 
         self.hovered_tile = None
         self.dwell_ready = False
-        self.status = "Rotate palm to orbit apps • Point & half-curl index to click"
+        self.status = "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
         self._icons = self._load_native_icons()
 
         self._open_progress = 1.0
