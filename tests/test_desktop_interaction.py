@@ -57,12 +57,17 @@ class TestDesktopInteractionStateMachine(unittest.TestCase):
         self.assertIsNone(point["selected_app"])
         self.assertEqual(point["actions"], [])
 
-    def test_back_of_hand_requests_clean_shutdown_once(self):
+    def test_two_open_palms_requests_clean_shutdown_and_back_of_hand_does_not(self):
         self.machine.process_frame("OPEN_PALM", now=1.0)
-        result = self.machine.process_frame("BACK_OF_HAND", now=2.0)
+        # Back-of-hand must NEVER close the application
+        ignored = self.machine.process_frame("BACK_OF_HAND", now=1.5)
+        self.assertNotEqual(ignored["mode"], InteractionMode.CLOSING.value)
+        self.assertEqual(ignored["actions"], [])
+
+        result = self.machine.process_frame("TWO_HANDS_OPEN_PALM", now=2.0)
         self.assertEqual(result["mode"], InteractionMode.CLOSING.value)
         self.assertEqual(result["actions"], ["EXIT_APP"])
-        held = self.machine.process_frame("BACK_OF_HAND", now=2.4)
+        held = self.machine.process_frame("TWO_HANDS_OPEN_PALM", now=2.4)
         self.assertEqual(held["actions"], [])
 
     def test_pointing_moves_cursor_and_hover_only_highlights(self):

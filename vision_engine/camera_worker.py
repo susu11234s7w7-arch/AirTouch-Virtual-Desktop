@@ -11,10 +11,25 @@ from PySide6.QtGui import QImage
 
 from vision_engine.gesture_recognition import GestureRecognition
 from vision_engine.gesture_stabilizer import GESTURE_STABILIZATION, GestureStabilizer
-from vision_engine.hand_orientation import HandOrientationDetector
 from vision_engine.hand_tracker import HandTracker
 from vision_engine.index_curl_click import IndexCurlClickDetector
 from vision_engine.pinch_calibrator import PinchCalibrationConfig, PinchCalibrator
+
+
+def is_open_palm_recognition(recognition):
+    """Return True when a hand recognition output represents an open palm."""
+    if not isinstance(recognition, dict):
+        return False
+    if recognition.get("gesture") == "OPEN_PALM":
+        return True
+    states = recognition.get("finger_states")
+    if isinstance(states, dict):
+        four_fingers = all(
+            bool(states.get(name, False))
+            for name in ("index", "middle", "ring", "pinky")
+        )
+        return four_fingers and int(recognition.get("extended_fingers", 0)) >= 4
+    return False
 
 
 class CameraWorker(QThread):
@@ -60,7 +75,7 @@ class CameraWorker(QThread):
             tracker = HandTracker(model_path=self.model_path)
             self.logEvent.emit("HAND_TRACKER", "MediaPipe VIDEO task ready")
             recognizer = GestureRecognition()
-            orientation_detector = HandOrientationDetector()
+            secondary_recognizer = GestureRecognition()
             index_click_detector = IndexCurlClickDetector()
             stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
             pinch_config = (
@@ -124,72 +139,81 @@ class CameraWorker(QThread):
                     finger_states = recognition.get("finger_states", {})
                     finger_geometry = recognition.get("finger_geometry", {})
 
+                    both_open_palms = False
+                    if len(hands) >= 2:
+                        second_rec = secondary_recognizer.recognize(hands[1])
+                        both_open_palms = (
+                            is_open_palm_recognition(recognition)
+                            and is_open_palm_recognition(second_rec)
+                        )
+                    else:
+                        secondary_recognizer.classifier.reset()
+
                     hand_roll_rad = math.atan2(
                         float(hand[9].x) - float(hand[0].x),
                         -(float(hand[9].y) - float(hand[0].y)),
                     )
 
-                    orientation_gesture = orientation_detector.update(
-                        hand,
-                        raw_gesture,
-                        finger_states=finger_states,
-                        now=now,
-                    )
-
-                    index_click = index_click_detector.update(
-                        finger_states,
-                        finger_geometry=finger_geometry,
-                        tracking_available=True,
-                        now=now,
-                    )
-                    index_click_triggered = index_click["click_triggered"]
-                    index_curl_active = index_click["press_active"]
-                    if index_click_triggered:
-                        self.logEvent.emit(
-                            "INDEX_CURL_CLICK",
-                            "index cursor click; index finger half-curled",
-                        )
-
-                    other_open = any(
-                        finger_states.get(name, False)
-                        for name in ("middle", "ring", "pinky")
-                    )
-                    pinch_result = pinch_calibrator.update(
-                        hand,
-                        now=now,
-                        can_click=True,
-                        other_fingers_open=other_open,
-                    )
-                    pinch_active = bool(pinch_result["is_pinching"])
-                    pinch_ratio = pinch_result.get("pinch_ratio")
-                    pointer_norm = (float(hand[8].x), float(hand[8].y))
-
-                    if orientation_gesture == "BACK_OF_HAND":
-                        effective_raw = "BACK_OF_HAND"
-                    elif index_curl_active and raw_gesture in ("FIST", "UNKNOWN"):
-                        effective_raw = "INDEX_CURL"
+                    if both_open_palms:
+                        index_click_detector.reset()
+                        pinch_calibrator.update(None, now=now)
+                        pinch_pending = False
+                        effective_raw = "TWO_HANDS_OPEN_PALM"
                     else:
-                        effective_raw = "PINCH" if pinch_active else raw_gesture
+                        index_click = index_click_detector.update(
+                            finger_states,
+                            finger_geometry=finger_geometry,
+                            tracking_available=True,
+                            now=now,
+                        )
+                        index_click_triggered = index_click["click_triggered"]
+                        index_curl_active = index_click["press_active"]
+                        if index_click_triggered:
+                            self.logEvent.emit(
+                                "INDEX_CURL_CLICK",
+                                "index cursor click; index finger half-curled",
+                            )
 
-                    if (
-                        orientation_gesture != "BACK_OF_HAND"
-                        and raw_gesture == "PINCH"
-                        and not pinch_active
-                    ):
-                        effective_raw = "UNKNOWN"
+                        other_open = any(
+                            finger_states.get(name, False)
+                            for name in ("middle", "ring", "pinky")
+                        )
+                        pinch_result = pinch_calibrator.update(
+                            hand,
+                            now=now,
+                            can_click=True,
+                            other_fingers_open=other_open,
+                        )
+                        pinch_active = bool(pinch_result["is_pinching"])
+                        pinch_ratio = pinch_result.get("pinch_ratio")
+                        pointer_norm = (float(hand[8].x), float(hand[8].y))
 
-                    if pinch_result["click_triggered"]:
-                        pinch_pending = True
+                        if index_curl_active and raw_gesture in ("FIST", "UNKNOWN"):
+                            effective_raw = "INDEX_CURL"
+                        else:
+                            effective_raw = "PINCH" if pinch_active else raw_gesture
+
+                        if raw_gesture == "PINCH" and not pinch_active:
+                            effective_raw = "UNKNOWN"
+
+                        if pinch_result["click_triggered"]:
+                            pinch_pending = True
+
                     stable = stabilizer.update(effective_raw, now)
                     stable_gesture = stable["stable_gesture"]
-                    if stable_gesture == "PINCH" and pinch_pending and pinch_active:
+                    if (
+                        not both_open_palms
+                        and stable_gesture == "PINCH"
+                        and pinch_pending
+                        and pinch_active
+                    ):
                         pinch_clicked = True
                         pinch_pending = False
                     if not pinch_active:
                         pinch_pending = False
                 else:
                     recognizer.recognize(None)
-                    orientation_detector.update(None, "UNKNOWN", now=now)
+                    secondary_recognizer.classifier.reset()
                     index_click_detector.update(
                         None, tracking_available=False, now=now
                     )
@@ -219,6 +243,7 @@ class CameraWorker(QThread):
                         "effective_raw": effective_raw,
                         "stable_gesture": stable_gesture,
                         "tracking": tracking,
+                        "hands_count": len(hands),
                         "landmark_count": landmark_count,
                         "pointer_norm": pointer_norm,
                         "hand_roll_rad": hand_roll_rad,

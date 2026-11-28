@@ -21,7 +21,7 @@ AirTouch is a Windows hand-gesture controller built with OpenCV, MediaPipe, and 
 | `FIST` | Hide the preview and launcher, then enter desktop mode; camera tracking continues |
 | Hold `PEACE` | No command; the cursor stays anchored at its last pointed position |
 | `UNKNOWN` or tracking loss | Hide the air cursor, cancel hover feedback, and block clicks |
-| `OPEN_PALM` ➡️ immediate flip to back of open hand | Safely exit AirTouch and release the camera (`BACK_OF_HAND`); never closes otherwise |
+| Raise **BOTH open palms** together (0.35s) | Safely exit AirTouch and release the camera (`TWO_HANDS_OPEN_PALM`); single-hand flips never close |
 
 The deep-navy 3D orbital launcher contains **Antigravity**, **VS Code**, **Google Chrome**, **Telegram**, **Psiphon VPN**, **PyCharm**, **File Explorer**, **Microsoft Edge**, **Calculator**, and **Windows Settings**. A successful launch hides the launcher and leaves the camera worker active. Exit UI is available on the launcher and in the system tray.
 

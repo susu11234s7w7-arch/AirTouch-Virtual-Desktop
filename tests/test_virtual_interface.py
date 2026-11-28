@@ -6,6 +6,7 @@ import numpy as np
 from main import GestureStabilizer, GESTURE_STABILIZATION, execute_windows_command
 from tools.benchmark import compute_summary_metrics, percentile
 from tools.live_camera_diagnostic import DiagnosticPipeline
+from vision_engine.camera_worker import is_open_palm_recognition
 from vision_engine.gesture_classifier import GestureClassifier
 from vision_engine.gesture_command_controller import GestureCommandController
 from vision_engine.gesture_recognition import GestureRecognition
@@ -217,6 +218,44 @@ class TestAirTouchVirtualDesktop(unittest.TestCase):
         half_curl[8] = {"x": 0.52, "y": 0.50}
         res = classifier.classify(half_curl)
         self.assertEqual(res["gesture"], "INDEX_CURL")
+
+    def test_two_open_palms_exit_requires_stabilization_and_both_hands_open(self):
+        self.assertTrue(is_open_palm_recognition({"gesture": "OPEN_PALM"}))
+        self.assertTrue(
+            is_open_palm_recognition(
+                {
+                    "gesture": "UNKNOWN",
+                    "extended_fingers": 4,
+                    "finger_states": {
+                        "index": True,
+                        "middle": True,
+                        "ring": True,
+                        "pinky": True,
+                        "thumb": False,
+                    },
+                }
+            )
+        )
+        self.assertFalse(
+            is_open_palm_recognition(
+                {
+                    "gesture": "POINTING",
+                    "extended_fingers": 1,
+                    "finger_states": {"index": True},
+                }
+            )
+        )
+
+        stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
+        # Brief 2-frame detection must NOT exit
+        for t in (1.0, 1.1):
+            res = stabilizer.update("TWO_HANDS_OPEN_PALM", t)
+            self.assertNotEqual(res["stable_gesture"], "TWO_HANDS_OPEN_PALM")
+
+        # Sustained 5+ frames over >= 0.35s triggers TWO_HANDS_OPEN_PALM exit
+        for t in (1.2, 1.3, 1.4):
+            res = stabilizer.update("TWO_HANDS_OPEN_PALM", t)
+        self.assertEqual(res["stable_gesture"], "TWO_HANDS_OPEN_PALM")
 
     def test_virtual_app_dock_dwell_and_ignores_pinch(self):
         dock = VirtualAppDock(dwell_seconds=1.0, cooldown_seconds=2.0)

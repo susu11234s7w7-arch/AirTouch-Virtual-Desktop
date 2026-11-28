@@ -283,7 +283,7 @@ class DesktopInteractionStateMachine:
                 self.mode = InteractionMode.LAUNCHER_VISIBLE
             return self._result(actions, selected)
 
-        if gesture == "BACK_OF_HAND":
+        if gesture == "TWO_HANDS_OPEN_PALM":
             self.close()
             return self._result(["EXIT_APP"], selected)
 
