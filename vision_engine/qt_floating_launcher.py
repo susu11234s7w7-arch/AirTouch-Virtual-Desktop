@@ -1,4 +1,4 @@
-"""PySide6 3D navy programming-HUD floating launcher and camera preview windows."""
+"""PySide6 3D navy programming-HUD orbital launcher and camera preview windows."""
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -29,7 +29,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vision_engine.desktop_interaction import DEFAULT_APPS, compute_arc_tile_rects
+from vision_engine.desktop_interaction import (
+    DEFAULT_APPS,
+    compute_arc_tile_layout,
+)
 from windows_command_executor import resolve_app_executable
 
 
@@ -38,7 +41,7 @@ def _application_path(tile_id):
 
 
 class FloatingLauncherWindow(QWidget):
-    """Topmost deep-navy 3D floating launcher with staggered pop-out animation."""
+    """Topmost deep-navy 3D orbital floating launcher with spring pop-out."""
 
     appSelected = Signal(str)
     exitRequested = Signal()
@@ -59,21 +62,25 @@ class FloatingLauncherWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
 
-        self.tile_rects = compute_arc_tile_rects(self.screen_width, self.screen_height)
-        header_w = min(640, max(360, self.screen_width - 280))
+        self._orbit_angle = 0.0
+        self._last_mask_orbit = 0.0
+        self.tile_rects, self._tile_depths = compute_arc_tile_layout(
+            self.screen_width,
+            self.screen_height,
+            orbit_angle=self._orbit_angle,
+        )
+        header_w = min(660, max(360, self.screen_width - 280))
         header_x = (self.screen_width - header_w) // 2
-        self.header_rect = QRect(header_x, 22, header_w, 54)
-        self.exit_rect = QRect(max(12, self.screen_width - 126), 22, 108, 40)
+        self.header_rect = QRect(header_x, 20, header_w, 54)
+        self.exit_rect = QRect(max(12, self.screen_width - 126), 20, 108, 40)
 
         self.hovered_tile = None
         self.dwell_ready = False
-        self.status = "Point index finger to elevate card • Click to launch"
+        self.status = "Rotate palm to orbit apps • Point & half-curl index to click"
         self._icons = self._load_native_icons()
 
-        # 3D pop-out and per-card hover elevation animation states
         self._open_progress = 1.0
         self._hover_levels = {app.tile_id: 0.0 for app in DEFAULT_APPS}
-        self._pulse_phase = 0.0
 
         self._build_window_region()
 
@@ -96,10 +103,8 @@ class FloatingLauncherWindow(QWidget):
         region = region.united(QRegion(self.header_rect.adjusted(-4, -4, 6, 8)))
         for rect in self.tile_rects.values():
             x1, y1, x2, y2 = rect
-            # Extra padding ensures 3D drop shadows & hover lift are never clipped,
-            # while desktop areas outside cards remain completely transparent/clickable.
             region = region.united(
-                QRegion(QRect(x1 - 14, y1 - 18, (x2 - x1) + 28, (y2 - y1) + 36))
+                QRegion(QRect(x1 - 16, y1 - 20, (x2 - x1) + 32, (y2 - y1) + 40))
             )
         self.setMask(region)
 
@@ -107,15 +112,28 @@ class FloatingLauncherWindow(QWidget):
         provider = QFileIconProvider()
         icons = {}
         for app in DEFAULT_APPS:
-            # Skip legacy calc.exe stub icon so Calculator renders with a crisp vector glyph
-            if app.tile_id == "calculator":
-                continue
             path = _application_path(app.tile_id)
             if path:
                 icon = provider.icon(QFileInfo(path))
                 if not icon.isNull():
                     icons[app.tile_id] = icon
         return icons
+
+    def set_orbit_angle(self, orbit_angle):
+        """Revolve the 3D app cards around the elliptical orbital deck."""
+        angle = float(orbit_angle)
+        if abs(angle - self._orbit_angle) < 1e-4:
+            return
+        self._orbit_angle = angle
+        self.tile_rects, self._tile_depths = compute_arc_tile_layout(
+            self.screen_width,
+            self.screen_height,
+            orbit_angle=self._orbit_angle,
+        )
+        if abs(angle - self._last_mask_orbit) >= 0.02:
+            self._last_mask_orbit = angle
+            self._build_window_region()
+        self.update()
 
     def show_animated(self):
         self._hiding = False
@@ -160,21 +178,21 @@ class FloatingLauncherWindow(QWidget):
 
     def _tick_hover_animations(self):
         changed = False
-        self._pulse_phase = (self._pulse_phase + 0.14) % 6.283185
         for tile_id, current in list(self._hover_levels.items()):
             target = 1.0 if tile_id == self.hovered_tile else 0.0
             if abs(current - target) > 0.01:
-                step = 0.18 if target > current else -0.14
-                nxt = max(0.0, min(1.0, current + step))
-                self._hover_levels[tile_id] = nxt
+                step = 0.22 if target > current else -0.16
+                self._hover_levels[tile_id] = max(0.0, min(1.0, current + step))
                 changed = True
             elif current != target:
                 self._hover_levels[tile_id] = target
                 changed = True
-        if changed or self.hovered_tile is not None:
+        if changed:
             self.update()
 
     def set_air_state(self, hovered_tile, dwell_ready=False):
+        if self.hovered_tile == hovered_tile and self.dwell_ready == bool(dwell_ready):
+            return
         self.hovered_tile = hovered_tile
         self.dwell_ready = bool(dwell_ready)
         if self.isVisible() and not self._hover_timer.isActive():
@@ -182,7 +200,10 @@ class FloatingLauncherWindow(QWidget):
         self.update()
 
     def set_status(self, text):
-        self.status = str(text)
+        text_str = str(text)
+        if self.status == text_str:
+            return
+        self.status = text_str
         self.update()
 
     def closeEvent(self, event):
@@ -192,46 +213,24 @@ class FloatingLauncherWindow(QWidget):
 
     def _draw_fallback_icon(self, painter, app, center, size_scale=1.0):
         painter.save()
-        if app.tile_id == "calculator":
-            w = int(round(32 * size_scale))
-            h = int(round(36 * size_scale))
-            box = QRect(center.x() - w // 2, center.y() - h // 2, w, h)
-            painter.setPen(QPen(QColor(*app.accent, 235), 1.8))
-            painter.setBrush(QColor(11, 28, 56, 220))
-            painter.drawRoundedRect(box, 6, 6)
-            disp = QRect(box.left() + 4, box.top() + 4, box.width() - 8, 8)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(*app.accent, 190))
-            painter.drawRoundedRect(disp, 2, 2)
-            # 3x2 keypad dots
-            for r in range(2):
-                for c in range(3):
-                    kx = box.left() + 6 + c * 8
-                    ky = box.top() + 16 + r * 8
-                    painter.drawRoundedRect(QRect(kx, ky, 5, 5), 1, 1)
-            painter.restore()
-            return
-
         painter.setPen(QPen(QColor(224, 242, 254, 245), 2))
-        font = QFont("Consolas", max(11, int(round(16 * size_scale))), QFont.Weight.Bold)
+        font = QFont("Consolas", max(10, int(round(15 * size_scale))), QFont.Weight.Bold)
         painter.setFont(font)
         painter.drawText(
-            QRect(center.x() - 34, center.y() - 28, 68, 56),
+            QRect(center.x() - 32, center.y() - 26, 64, 52),
             Qt.AlignmentFlag.AlignCenter,
             app.fallback_glyph.strip(),
         )
         painter.restore()
 
-    def _draw_corner_brackets(self, painter, rect, color, size=10):
+    def _draw_corner_brackets(self, painter, rect, color, size=8):
         painter.save()
         painter.setPen(QPen(color, 1.5))
         x1, y1, x2, y2 = rect.left(), rect.top(), rect.right(), rect.bottom()
-        # Top-left & Top-right
         painter.drawLine(x1, y1 + size, x1, y1)
         painter.drawLine(x1, y1, x1 + size, y1)
         painter.drawLine(x2 - size, y1, x2, y1)
         painter.drawLine(x2, y1, x2, y1 + size)
-        # Bottom-left & Bottom-right
         painter.drawLine(x1, y2 - size, x1, y2)
         painter.drawLine(x1, y2, x1 + size, y2)
         painter.drawLine(x2 - size, y2, x2, y2)
@@ -251,7 +250,7 @@ class FloatingLauncherWindow(QWidget):
         painter.setOpacity(header_alpha)
         hdr = self.header_rect.translated(0, int(round((1.0 - header_alpha) * -14)))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(2, 6, 18, 175))
+        painter.setBrush(QColor(2, 6, 18, 180))
         painter.drawRoundedRect(hdr.translated(4, 6), 14, 14)
 
         hdr_grad = QLinearGradient(hdr.topLeft(), hdr.bottomLeft())
@@ -266,7 +265,7 @@ class FloatingLauncherWindow(QWidget):
         painter.drawText(
             QRect(hdr.left() + 14, hdr.top() + 5, hdr.width() - 28, 18),
             Qt.AlignmentFlag.AlignCenter,
-            "AIRTOUCH // 3D NEURAL LAUNCHER CONSOLE",
+            "AIRTOUCH // 3D ORBITAL DESKTOP CONSOLE",
         )
         painter.setPen(QColor(226, 242, 255, 235))
         painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Medium))
@@ -277,16 +276,24 @@ class FloatingLauncherWindow(QWidget):
         )
         painter.restore()
 
-        # 2. 3D Pop-Out App Cards (Deep Navy Programming Aesthetic)
+        # 2. 3D Pop-Out & Depth-Sorted Orbital Cards
         arc_center_x = self.screen_width / 2.0
-        arc_center_y = self.screen_height * 0.44
+        arc_center_y = self.screen_height * 0.50
         total_cards = max(1, len(DEFAULT_APPS))
 
-        for idx, app in enumerate(DEFAULT_APPS):
+        indexed_apps = list(enumerate(DEFAULT_APPS))
+        indexed_apps.sort(
+            key=lambda pair: (
+                1.0 if pair[1].tile_id == self.hovered_tile else 0.0,
+                self._tile_depths.get(pair[1].tile_id, 0.5),
+            )
+        )
+
+        for idx, app in indexed_apps:
             x1, y1, x2, y2 = self.tile_rects[app.tile_id]
             base_rect = QRect(x1, y1, x2 - x1, y2 - y1)
+            depth = self._tile_depths.get(app.tile_id, 0.5)
 
-            # Staggered 3D spring pop-out calculation
             stagger_delay = (idx / total_cards) * 0.24
             if self._hiding:
                 card_t = max(0.0, min(1.0, open_t))
@@ -302,11 +309,11 @@ class FloatingLauncherWindow(QWidget):
             hover_amt = self._hover_levels.get(app.tile_id, 0.0)
             hovered = app.tile_id == self.hovered_tile
 
-            # 3D Scale & Z-elevation lift
-            scale = (0.48 + 0.52 * card_t) * (1.0 + 0.065 * hover_amt)
-            pop_y_offset = (1.0 - min(1.15, card_t)) * 46.0 - (10.0 * hover_amt)
-            dx_from_center = (base_rect.center().x() - arc_center_x) * (1.0 - min(1.0, card_t)) * 0.22
-            dy_from_center = (base_rect.center().y() - arc_center_y) * (1.0 - min(1.0, card_t)) * 0.16
+            depth_scale = 0.88 + 0.18 * depth
+            scale = (0.48 + 0.52 * card_t) * depth_scale * (1.0 + 0.07 * hover_amt)
+            pop_y_offset = (1.0 - min(1.15, card_t)) * 46.0 - (11.0 * hover_amt)
+            dx_from_center = (base_rect.center().x() - arc_center_x) * (1.0 - min(1.0, card_t)) * 0.24
+            dy_from_center = (base_rect.center().y() - arc_center_y) * (1.0 - min(1.0, card_t)) * 0.20
 
             card_w = int(round(base_rect.width() * scale))
             card_h = int(round(base_rect.height() * scale))
@@ -315,18 +322,19 @@ class FloatingLauncherWindow(QWidget):
             rect = QRect(cx - card_w // 2, cy - card_h // 2, card_w, card_h)
 
             painter.save()
-            painter.setOpacity(max(0.0, min(1.0, card_t)))
+            depth_alpha = 0.85 + 0.15 * depth
+            painter.setOpacity(max(0.0, min(1.0, card_t * depth_alpha)))
 
-            # Multi-layer 3D drop shadow (deeper when hovered / lifted)
-            shadow_dx = int(round(4 + 4 * hover_amt))
-            shadow_dy = int(round(7 + 7 * hover_amt))
+            # Multi-layer 3D drop shadow
+            shadow_dx = int(round(4 + 4 * hover_amt + 2 * depth))
+            shadow_dy = int(round(6 + 7 * hover_amt + 3 * depth))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(1, 4, 14, int(115 + 55 * hover_amt)))
-            painter.drawRoundedRect(rect.translated(shadow_dx + 2, shadow_dy + 3), 22, 22)
+            painter.drawRoundedRect(rect.translated(shadow_dx + 2, shadow_dy + 3), 20, 20)
             painter.setBrush(QColor(2, 8, 24, 195))
-            painter.drawRoundedRect(rect.translated(shadow_dx, shadow_dy), 22, 22)
+            painter.drawRoundedRect(rect.translated(shadow_dx, shadow_dy), 20, 20)
 
-            # 3D bottom thickness lip (extruded depth rim)
+            # 3D extruded bottom depth rim
             depth_rect = rect.translated(0, int(round(4 + 2 * hover_amt)))
             painter.setBrush(
                 QColor(
@@ -336,81 +344,84 @@ class FloatingLauncherWindow(QWidget):
                     245,
                 )
             )
-            painter.drawRoundedRect(depth_rect, 22, 22)
+            painter.drawRoundedRect(depth_rect, 20, 20)
 
             # Deep Navy Programming Gradient Body
             body_grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
             if hovered or hover_amt > 0.25:
-                body_grad.setColorAt(0.0, QColor(14, 34, 82, 244))
-                body_grad.setColorAt(0.55, QColor(9, 23, 56, 244))
-                body_grad.setColorAt(1.0, QColor(5, 13, 35, 248))
+                body_grad.setColorAt(0.0, QColor(14, 34, 82, 246))
+                body_grad.setColorAt(0.55, QColor(9, 23, 56, 246))
+                body_grad.setColorAt(1.0, QColor(5, 13, 35, 250))
             else:
-                body_grad.setColorAt(0.0, QColor(10, 22, 54, 232))
-                body_grad.setColorAt(0.6, QColor(7, 16, 40, 235))
-                body_grad.setColorAt(1.0, QColor(4, 10, 26, 240))
+                body_grad.setColorAt(0.0, QColor(10, 22, 54, 234))
+                body_grad.setColorAt(0.6, QColor(7, 16, 40, 238))
+                body_grad.setColorAt(1.0, QColor(4, 10, 26, 242))
 
             border_color = QColor(
                 app.accent[0],
                 app.accent[1],
                 app.accent[2],
-                255 if hovered else 155,
+                255 if hovered else int(135 + 65 * depth),
             )
             painter.setPen(QPen(border_color, 2.2 if hovered else 1.3))
             painter.setBrush(body_grad)
-            painter.drawRoundedRect(rect, 22, 22)
+            painter.drawRoundedRect(rect, 20, 20)
 
-            # Subtle specular highlight across top half (3D glass curvature)
+            # Specular top-glass highlight
             glass_path = QPainterPath()
-            glass_rect = QRect(rect.left() + 4, rect.top() + 3, rect.width() - 8, rect.height() // 2 - 4)
-            glass_path.addRoundedRect(glass_rect, 18, 18)
+            glass_rect = QRect(
+                rect.left() + 4,
+                rect.top() + 3,
+                rect.width() - 8,
+                max(10, rect.height() // 2 - 4),
+            )
+            glass_path.addRoundedRect(glass_rect, 16, 16)
             glass_grad = QLinearGradient(glass_rect.topLeft(), glass_rect.bottomLeft())
-            glass_grad.setColorAt(0.0, QColor(147, 197, 253, 42 if hovered else 24))
+            glass_grad.setColorAt(0.0, QColor(147, 197, 253, 44 if hovered else 24))
             glass_grad.setColorAt(1.0, QColor(147, 197, 253, 0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(glass_grad)
             painter.drawPath(glass_path)
 
-            # Programming HUD index tag & corner brackets
             self._draw_corner_brackets(
                 painter,
                 rect.adjusted(6, 6, -6, -6),
                 QColor(56, 189, 248, 220 if hovered else 90),
-                size=8,
+                size=7,
             )
             painter.setPen(QColor(125, 211, 252, 225 if hovered else 150))
             painter.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
             painter.drawText(
-                QRect(rect.left() + 12, rect.top() + 8, 42, 16),
+                QRect(rect.left() + 10, rect.top() + 7, 40, 15),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 f"[{idx + 1:02d}]",
             )
             if hovered:
                 painter.setPen(QColor(52, 211, 153, 245))
                 painter.drawText(
-                    QRect(rect.right() - 56, rect.top() + 8, 44, 16),
+                    QRect(rect.right() - 52, rect.top() + 7, 42, 15),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                     "EXEC",
                 )
 
-            # 3D Icon Medallion Socket + Radial Glow
             icon_center = QPoint(rect.center().x(), rect.top() + int(round(rect.height() * 0.44)))
-            glow_radius = int(round((38 + 8 * hover_amt) * scale))
+            glow_radius = int(round((34 + 8 * hover_amt) * scale))
             rad_grad = QRadialGradient(icon_center, glow_radius)
-            rad_grad.setColorAt(0.0, QColor(*app.accent, 145 if hovered else 75))
+            rad_grad.setColorAt(0.0, QColor(*app.accent, 150 if hovered else 78))
             rad_grad.setColorAt(0.65, QColor(*app.accent, 55 if hovered else 20))
             rad_grad.setColorAt(1.0, QColor(*app.accent, 0))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(rad_grad)
             painter.drawEllipse(icon_center, glow_radius, glow_radius)
 
-            socket_r = int(round((28 + 3 * hover_amt) * scale))
+            socket_r = int(round((25 + 3 * hover_amt) * scale))
             painter.setBrush(QColor(4, 11, 29, 235))
-            painter.setPen(QPen(QColor(*app.accent, 230 if hovered else 130), 1.6))
+            painter.setPen(QPen(QColor(*app.accent, 230 if hovered else 135), 1.6))
             painter.drawEllipse(icon_center, socket_r, socket_r)
 
             icon = self._icons.get(app.tile_id)
             if icon is not None:
-                icon_px = int(round((38 + 4 * hover_amt) * scale))
+                icon_px = int(round((34 + 4 * hover_amt) * scale))
                 pixmap = icon.pixmap(icon_px, icon_px)
                 painter.drawPixmap(
                     QRect(
@@ -425,21 +436,17 @@ class FloatingLauncherWindow(QWidget):
                 self._draw_fallback_icon(painter, app, icon_center, size_scale=scale)
 
             if hovered:
-                ring_color = QColor(
-                    56, 224, 255, 245 if self.dwell_ready else 185
-                )
+                ring_color = QColor(56, 224, 255, 245 if self.dwell_ready else 185)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(QPen(ring_color, 2.5 if self.dwell_ready else 1.8))
-                outer_r = socket_r + 7
-                painter.drawEllipse(icon_center, outer_r, outer_r)
+                painter.drawEllipse(icon_center, socket_r + 6, socket_r + 6)
 
-            # Crisp App Title
             painter.setPen(QColor(236, 244, 255, 250))
             painter.setFont(
-                QFont("Segoe UI", max(8, int(round(9 * scale))), QFont.Weight.DemiBold)
+                QFont("Segoe UI", max(8, int(round(8.5 * scale))), QFont.Weight.DemiBold)
             )
             painter.drawText(
-                QRect(rect.left() + 6, rect.bottom() - int(round(38 * scale)), rect.width() - 12, 32),
+                QRect(rect.left() + 5, rect.bottom() - int(round(34 * scale)), rect.width() - 10, 30),
                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 app.label,
             )

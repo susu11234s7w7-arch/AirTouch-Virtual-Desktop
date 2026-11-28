@@ -25,13 +25,27 @@ DEFAULT_DOCK_BUTTONS = (
 
 
 class CursorSmoother:
-    """Exponential moving average (EMA) filter with micro-jitter deadzone."""
+    """Exponential moving average (EMA) filter with optional velocity adaptation."""
 
-    def __init__(self, alpha=0.38, deadzone_px=1.5):
+    def __init__(
+        self,
+        alpha=0.38,
+        deadzone_px=1.5,
+        adaptive=False,
+        min_alpha=0.28,
+        max_alpha=0.90,
+        low_speed_px=6.0,
+        high_speed_px=60.0,
+    ):
         if not 0.0 < alpha <= 1.0:
             raise ValueError("alpha must be in (0.0, 1.0]")
         self.alpha = float(alpha)
         self.deadzone_px = float(deadzone_px)
+        self.adaptive = bool(adaptive)
+        self.min_alpha = float(min_alpha)
+        self.max_alpha = float(max_alpha)
+        self.low_speed_px = float(low_speed_px)
+        self.high_speed_px = max(self.low_speed_px + 1.0, float(high_speed_px))
         self._sx = None
         self._sy = None
 
@@ -50,11 +64,25 @@ class CursorSmoother:
             self._sx, self._sy = rx, ry
             return (int(round(self._sx)), int(round(self._sy)))
 
-        if math.hypot(rx - self._sx, ry - self._sy) < self.deadzone_px:
+        distance = math.hypot(rx - self._sx, ry - self._sy)
+        if distance < self.deadzone_px:
             return (int(round(self._sx)), int(round(self._sy)))
 
-        self._sx = self.alpha * rx + (1.0 - self.alpha) * self._sx
-        self._sy = self.alpha * ry + (1.0 - self.alpha) * self._sy
+        if self.adaptive:
+            speed_t = min(
+                1.0,
+                max(
+                    0.0,
+                    (distance - self.low_speed_px)
+                    / (self.high_speed_px - self.low_speed_px),
+                ),
+            )
+            eff_alpha = self.min_alpha + speed_t * (self.max_alpha - self.min_alpha)
+        else:
+            eff_alpha = self.alpha
+
+        self._sx = eff_alpha * rx + (1.0 - eff_alpha) * self._sx
+        self._sy = eff_alpha * ry + (1.0 - eff_alpha) * self._sy
         return (int(round(self._sx)), int(round(self._sy)))
 
 

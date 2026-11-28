@@ -45,6 +45,7 @@ def execute_windows_command(executor, command):
     """Execute only explicitly approved Windows app commands."""
     allowed_commands = {
         "MINIMIZE_ALL": executor.minimize_all,
+        "SHOW_DESKTOP": executor.show_desktop,
         "OPEN_ANTIGRAVITY": executor.open_antigravity,
         "OPEN_TELEGRAM": executor.open_telegram,
         "OPEN_PSIPHON": executor.open_psiphon,
@@ -147,8 +148,10 @@ class AirTouchController(QObject):
         self.last_tracking = None
         self.last_hover = None
         self.last_stable_gesture = None
-        self.last_middle_press_active = False
+        self.last_index_curl_active = False
+        self.last_orbit_angle = 0.0
         self.is_shutting_down = False
+        self._desktop_executor = None
 
         self.launcher.appSelected.connect(self._on_mouse_selection)
         self.launcher.exitRequested.connect(self.shutdown)
@@ -224,18 +227,19 @@ class AirTouchController(QObject):
             self.last_stable_gesture = stable
             self.log.record("STABLE_GESTURE", stable)
 
-        middle_press_active = bool(frame.get("middle_press_active", False))
-        if middle_press_active != self.last_middle_press_active:
-            self.last_middle_press_active = middle_press_active
+        index_curl_active = bool(frame.get("index_curl_active", False))
+        if index_curl_active != self.last_index_curl_active:
+            self.last_index_curl_active = index_curl_active
             self.log.record(
-                "MIDDLE_PRESS_STATE",
-                "RAISED" if middle_press_active else "LOWERED",
+                "INDEX_CURL_STATE",
+                "HALF_CURLED" if index_curl_active else "STRAIGHT",
             )
 
         result = self.state_machine.process_frame(
             stable,
             pointer_norm=frame["pointer_norm"],
             tracking_available=tracking,
+            hand_roll_rad=frame.get("hand_roll_rad"),
         )
 
         if result["mode"] != self.last_mode.value:
@@ -243,8 +247,8 @@ class AirTouchController(QObject):
             self.last_mode = self.state_machine.mode
 
         click_sources = []
-        if frame.get("middle_click_triggered", False):
-            click_sources.append("MIDDLE_FINGER_TAP")
+        if frame.get("index_click_triggered", False):
+            click_sources.append("INDEX_HALF_CURL")
         if frame.get("pinch_triggered", False):
             click_sources.append("CALIBRATED_PINCH")
         if click_sources:
@@ -286,9 +290,15 @@ class AirTouchController(QObject):
             self.last_hover = result["hovered_app"]
             self.log.record("APP_HOVER", str(self.last_hover))
 
-        self.launcher.set_air_state(result["hovered_app"], result["dwell_ready"])
+        orbit_angle = result.get("orbit_angle", 0.0)
+        if self.launcher.isVisible():
+            if abs(orbit_angle - self.last_orbit_angle) > 0.005:
+                self.last_orbit_angle = orbit_angle
+                self.launcher.set_orbit_angle(orbit_angle)
+            self.launcher.set_air_state(result["hovered_app"], result["dwell_ready"])
+
         cursor_active = (
-            stable in ("POINTING", "PINCH", "PEACE")
+            stable in ("POINTING", "INDEX_CURL", "PINCH", "PEACE")
             and tracking
             and self.state_machine.mode in (
                 InteractionMode.DESKTOP_MODE,
@@ -310,31 +320,47 @@ class AirTouchController(QObject):
             self.air_cursor.set_cursor_position(screen_point)
         else:
             self.air_cursor.hide_cursor()
-        if self.state_machine.mode == InteractionMode.APP_LAUNCHING:
-            app = self.state_machine.apps[self.state_machine.selected_app]
-            self.launcher.set_status(f"Opening {app.label}...")
-        elif result["dwell_ready"]:
-            label = self.state_machine.apps[result["hovered_app"]].label
-            self.launcher.set_status(f"{label} highlighted — lower middle finger to click")
-        elif result["hovered_app"] is not None:
-            label = self.state_machine.apps[result["hovered_app"]].label
-            self.launcher.set_status(f"{label} — raise, then lower middle finger to click")
-        elif result["hovered_app"] is None:
-            self.launcher.set_status(
-                "Point at an app, then raise and lower middle finger to click"
-            )
+        if self.launcher.isVisible():
+            if self.state_machine.mode == InteractionMode.APP_LAUNCHING:
+                app = self.state_machine.apps[self.state_machine.selected_app]
+                self.launcher.set_status(f"Opening {app.label}...")
+            elif result["dwell_ready"]:
+                label = self.state_machine.apps[result["hovered_app"]].label
+                self.launcher.set_status(f"{label} highlighted — half-curl index finger to click")
+            elif result["hovered_app"] is not None:
+                label = self.state_machine.apps[result["hovered_app"]].label
+                self.launcher.set_status(f"{label} — half-curl index finger to click")
+            elif result["hovered_app"] is None:
+                self.launcher.set_status(
+                    "Rotate palm to orbit apps • Point & half-curl index to click"
+                )
 
         self._apply_actions(result["actions"], result["selected_app"])
 
+    def _show_windows_desktop(self):
+        if os.name != "nt":
+            return False
+        try:
+            if self._desktop_executor is None:
+                self._desktop_executor = WindowsCommandExecutor()
+            self._desktop_executor.show_desktop()
+            return True
+        except Exception:
+            return False
+
     def _apply_actions(self, actions, selected_app=None):
         for action in actions:
-            if action == "SHOW_LAUNCHER":
+            if action == "SHOW_DESKTOP":
+                shown = self._show_windows_desktop()
+                self.log.record("SHOW_DESKTOP", f"desktop_revealed={shown}")
+            elif action == "SHOW_LAUNCHER":
                 self.air_cursor.hide_cursor()
                 self.launcher.set_status(
-                    "Point at an app, then raise and lower middle finger to click"
+                    "Rotate palm to orbit apps • Point & half-curl index to click"
                 )
+                self.launcher.set_orbit_angle(self.state_machine.orbit_angle)
                 self.launcher.show_animated()
-                self.log.record("OVERLAY", "visible; topmost translucent Qt launcher")
+                self.log.record("OVERLAY", "visible; topmost 3D navy Qt launcher")
             elif action == "HIDE_LAUNCHER":
                 self.air_cursor.hide_cursor()
                 self.launcher.hide_animated()
@@ -342,7 +368,8 @@ class AirTouchController(QObject):
             elif action == "HIDE_PREVIEW":
                 if self.preview.isVisible():
                     self.preview.hide()
-                self.log.record("CAMERA_PREVIEW", "hidden; worker/camera continue")
+                self.camera_worker.set_preview_enabled(False)
+                self.log.record("CAMERA_PREVIEW", "hidden; worker/camera continue at full FPS")
             elif action == "FOCUS_DESKTOP":
                 focused = self._focus_desktop_shell()
                 self.log.record("DESKTOP_MODE", f"shell_focus_requested={focused}; no Win+D")

@@ -6,6 +6,7 @@ GESTURE_STABILIZATION = {
     "FIST": {"frames": 2, "seconds": 0.020},
     "PEACE": {"frames": 2, "seconds": 0.020},
     "POINTING": {"frames": 2, "seconds": 0.020},
+    "INDEX_CURL": {"frames": 2, "seconds": 0.015},
     "PINCH": {"frames": 2, "seconds": 0.015},
     "THUMBS_UP": {"frames": 2, "seconds": 0.020},
     # A hand flip is a destructive exit gesture, so require a longer hold.

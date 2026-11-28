@@ -127,6 +127,25 @@ class WindowsCommandExecutor:
 
         return "MINIMIZE_ALL executed"
 
+    def show_desktop(self):
+        """Minimize standard windows without toggling already-minimized ones."""
+        WM_COMMAND = 0x0111
+        MINIMIZE_ALL_WPARAM = 419
+        tray_hwnd = self.user32.FindWindowW("Shell_TrayWnd", None)
+        if tray_hwnd and self.user32.PostMessageW(
+            tray_hwnd, WM_COMMAND, MINIMIZE_ALL_WPARAM, 0
+        ):
+            return "SHOW_DESKTOP executed"
+
+        VK_LWIN = 0x5B
+        VK_M = 0x4D
+        KEYUP = 0x0002
+        self.user32.keybd_event(VK_LWIN, 0, 0, 0)
+        self.user32.keybd_event(VK_M, 0, 0, 0)
+        self.user32.keybd_event(VK_M, 0, KEYUP, 0)
+        self.user32.keybd_event(VK_LWIN, 0, KEYUP, 0)
+        return "SHOW_DESKTOP executed"
+
     def find_vscode(self):
         return resolve_app_executable("vscode")
 

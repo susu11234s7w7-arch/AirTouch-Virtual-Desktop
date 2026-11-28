@@ -231,17 +231,37 @@ class GestureClassifier:
 
         four_folded = not any(finger_states[name] for name in fingers)
         four_extended = all(finger_states[name] for name in fingers)
+        idx_geom = finger_geometry["index"]
+        index_half_curled = (
+            not middle
+            and not ring
+            and not pinky
+            and not (thumb_raised and thumb_extended)
+            and idx_geom["extension_score"] < 0.50
+            and idx_geom["normalized_reach"] >= 0.45
+            and idx_geom["straightness"] >= 0.50
+            and index_tip_reach > (index_mcp_reach * 1.10)
+        )
 
         is_pinching = pinch_ratio <= self.PINCH_RATIO_THRESHOLD and (
             (middle or ring or pinky) or index_reaching_out
         )
 
-        # Finger configurations define POINTING and PEACE independently of
-        # thumb position. Resolve these poses before the pinch detector.
+        # Finger configurations define POINTING, INDEX_CURL, and PEACE independently
+        # of thumb position. Resolve these poses before the pinch/fist detectors.
         expected_states = {}
         if four_folded and thumb_raised and thumb_extended:
             gesture = "THUMBS_UP"
             expected_states = {name: False for name in fingers}
+
+        elif index_half_curled:
+            gesture = "INDEX_CURL"
+            expected_states = {
+                "index": False,
+                "middle": False,
+                "ring": False,
+                "pinky": False,
+            }
 
         elif four_folded and not thumb_extended:
             gesture = "FIST"

@@ -1,19 +1,20 @@
 """Dedicated QThread worker; it is the sole owner of camera and MediaPipe."""
 
+import math
+import os
 from pathlib import Path
 import time
-import os
 
 import cv2
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 from vision_engine.gesture_recognition import GestureRecognition
-from vision_engine.hand_tracker import HandTracker
-from vision_engine.pinch_calibrator import PinchCalibrationConfig, PinchCalibrator
 from vision_engine.gesture_stabilizer import GESTURE_STABILIZATION, GestureStabilizer
 from vision_engine.hand_orientation import HandOrientationDetector
-from vision_engine.middle_finger_click import MiddleFingerClickDetector
+from vision_engine.hand_tracker import HandTracker
+from vision_engine.index_curl_click import IndexCurlClickDetector
+from vision_engine.pinch_calibrator import PinchCalibrationConfig, PinchCalibrator
 
 
 class CameraWorker(QThread):
@@ -33,6 +34,11 @@ class CameraWorker(QThread):
         self.camera_index = int(camera_index)
         self.model_path = str(model_path)
         self.pinch_config_path = Path(pinch_config_path)
+        self._preview_enabled = True
+
+    def set_preview_enabled(self, enabled):
+        """Toggle landmark drawing and QImage emission to maximize desktop FPS."""
+        self._preview_enabled = bool(enabled)
 
     def run(self):
         camera = None
@@ -43,8 +49,6 @@ class CameraWorker(QThread):
             if os.name == "nt":
                 import ctypes
 
-                # DirectShow uses COM. Initialize it explicitly on this worker
-                # thread so camera ownership is independent of Qt's UI thread.
                 hr = ctypes.windll.ole32.CoInitializeEx(None, 0x0)
                 com_initialized = hr >= 0
                 self.logEvent.emit(
@@ -57,7 +61,7 @@ class CameraWorker(QThread):
             self.logEvent.emit("HAND_TRACKER", "MediaPipe VIDEO task ready")
             recognizer = GestureRecognition()
             orientation_detector = HandOrientationDetector()
-            middle_click_detector = MiddleFingerClickDetector()
+            index_click_detector = IndexCurlClickDetector()
             stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
             pinch_config = (
                 PinchCalibrationConfig.load(self.pinch_config_path)
@@ -96,40 +100,56 @@ class CameraWorker(QThread):
                 frame = cv2.flip(frame, 1)
                 now = time.perf_counter()
                 timestamp_ms = int((now - started) * 1000)
-                annotated, result = tracker.process(frame, timestamp_ms)
+                preview_active = self._preview_enabled
+                annotated, result = tracker.process(
+                    frame,
+                    timestamp_ms,
+                    draw_landmarks=preview_active,
+                )
                 hands = result.hand_landmarks or []
                 landmark_count = len(hands[0]) if hands else 0
                 tracking = bool(hands)
                 pointer_norm = None
+                hand_roll_rad = None
                 pinch_active = False
                 pinch_clicked = False
                 pinch_ratio = None
-                middle_click_triggered = False
-                middle_press_active = False
+                index_click_triggered = False
+                index_curl_active = False
 
                 if tracking:
                     hand = hands[0]
                     recognition = recognizer.recognize(hand)
                     raw_gesture = recognition["gesture"]
                     finger_states = recognition.get("finger_states", {})
+                    finger_geometry = recognition.get("finger_geometry", {})
+
+                    hand_roll_rad = math.atan2(
+                        float(hand[9].x) - float(hand[0].x),
+                        -(float(hand[9].y) - float(hand[0].y)),
+                    )
+
                     orientation_gesture = orientation_detector.update(
                         hand,
                         raw_gesture,
                         finger_states=finger_states,
                         now=now,
                     )
-                    middle_click = middle_click_detector.update(
+
+                    index_click = index_click_detector.update(
                         finger_states,
+                        finger_geometry=finger_geometry,
                         tracking_available=True,
                         now=now,
                     )
-                    middle_click_triggered = middle_click["click_triggered"]
-                    middle_press_active = middle_click["press_active"]
-                    if middle_click_triggered:
+                    index_click_triggered = index_click["click_triggered"]
+                    index_curl_active = index_click["press_active"]
+                    if index_click_triggered:
                         self.logEvent.emit(
-                            "MIDDLE_FINGER_TAP",
-                            "index cursor click; middle finger raised then lowered",
+                            "INDEX_CURL_CLICK",
+                            "index cursor click; index finger half-curled",
                         )
+
                     other_open = any(
                         finger_states.get(name, False)
                         for name in ("middle", "ring", "pinky")
@@ -144,12 +164,13 @@ class CameraWorker(QThread):
                     pinch_ratio = pinch_result.get("pinch_ratio")
                     pointer_norm = (float(hand[8].x), float(hand[8].y))
 
-                    # The saved empirical calibrator, not the classifier's
-                    # fallback ratio, is authoritative for app selection.
                     if orientation_gesture == "BACK_OF_HAND":
                         effective_raw = "BACK_OF_HAND"
+                    elif index_curl_active and raw_gesture in ("FIST", "UNKNOWN"):
+                        effective_raw = "INDEX_CURL"
                     else:
                         effective_raw = "PINCH" if pinch_active else raw_gesture
+
                     if (
                         orientation_gesture != "BACK_OF_HAND"
                         and raw_gesture == "PINCH"
@@ -169,7 +190,7 @@ class CameraWorker(QThread):
                 else:
                     recognizer.recognize(None)
                     orientation_detector.update(None, "UNKNOWN", now=now)
-                    middle_click_detector.update(
+                    index_click_detector.update(
                         None, tracking_available=False, now=now
                     )
                     pinch_result = pinch_calibrator.update(None, now=now)
@@ -200,19 +221,17 @@ class CameraWorker(QThread):
                         "tracking": tracking,
                         "landmark_count": landmark_count,
                         "pointer_norm": pointer_norm,
+                        "hand_roll_rad": hand_roll_rad,
                         "pinch_active": pinch_active,
                         "pinch_triggered": pinch_clicked,
                         "pinch_ratio": pinch_ratio,
-                        "middle_click_triggered": middle_click_triggered,
-                        "middle_press_active": middle_press_active,
+                        "index_click_triggered": index_click_triggered,
+                        "index_curl_active": index_curl_active,
                         "elapsed": now - started,
                     }
                 )
 
-                # Preview is a UI concern; emitting a copied QImage keeps the
-                # MediaPipe-owned buffer out of Qt and does not transfer camera
-                # ownership away from this worker.
-                if frame_count % 2 == 0:
+                if preview_active and frame_count % 2 == 0:
                     rgb = cv2.cvtColor(annotated, cv2.COLOR_BGR2RGB)
                     height, width, channels = rgb.shape
                     image = QImage(

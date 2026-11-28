@@ -194,6 +194,30 @@ class TestAirTouchVirtualDesktop(unittest.TestCase):
         self.assertIsNone(smoother.update(None))
         self.assertEqual(smoother.update((400, 300)), (400, 300))
 
+    def test_adaptive_cursor_smoother_scales_alpha_with_speed(self):
+        smoother = CursorSmoother(
+            alpha=0.5, deadzone_px=1.0, adaptive=True, min_alpha=0.25, max_alpha=0.90,
+            low_speed_px=5.0, high_speed_px=55.0,
+        )
+        smoother.update((100, 100))
+        # Small step -> low alpha (~0.25) keeps cursor steady
+        slow = smoother.update((104, 100))
+        self.assertEqual(slow, (101, 100))
+        # Large sweep -> high alpha (0.90) tracks rapidly
+        fast = smoother.update((201, 100))
+        self.assertEqual(fast, (191, 100))
+
+    def test_classifier_detects_index_half_curl_distinct_from_fist(self):
+        classifier = GestureClassifier()
+        half_curl = _make_landmarks(index_up=False)
+        # Bend index halfway out (PIP ~118 deg, clear reach above MCP)
+        half_curl[5] = {"x": 0.42, "y": 0.70}
+        half_curl[6] = {"x": 0.42, "y": 0.52}
+        half_curl[7] = {"x": 0.48, "y": 0.44}
+        half_curl[8] = {"x": 0.52, "y": 0.50}
+        res = classifier.classify(half_curl)
+        self.assertEqual(res["gesture"], "INDEX_CURL")
+
     def test_virtual_app_dock_dwell_and_ignores_pinch(self):
         dock = VirtualAppDock(dwell_seconds=1.0, cooldown_seconds=2.0)
         rects = dock.compute_button_rects(1280)

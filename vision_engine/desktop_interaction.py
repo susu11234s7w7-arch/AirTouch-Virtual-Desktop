@@ -1,4 +1,4 @@
-"""Pure state and pointer logic for AirTouch's desktop floating launcher."""
+"""Pure state, 3D orbital layout, and pointer logic for AirTouch's launcher."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -40,59 +40,70 @@ DEFAULT_APPS = (
 )
 
 
-def compute_arc_tile_rects(
+def compute_arc_tile_layout(
     screen_width,
     screen_height,
     tile_width=None,
     tile_height=None,
     apps=DEFAULT_APPS,
+    orbit_angle=0.0,
 ):
-    """Place app hit regions in a responsive 2-tier curved 3D command arc."""
+    """Place apps on a zero-overlap 3D tilted orbital carousel ring."""
     width = max(320, int(screen_width))
     height = max(240, int(screen_height))
 
     tile_w = (
         int(tile_width)
         if tile_width is not None
-        else max(112, min(142, int(width * 0.082)))
+        else max(106, min(138, int(width * 0.078)))
     )
     tile_h = (
         int(tile_height)
         if tile_height is not None
-        else max(124, min(152, int(height * 0.145)))
+        else max(112, min(144, int(height * 0.135)))
     )
 
     center_x = width / 2.0
-    half_span_x = min(width * 0.34, max(tile_w * 2.65, 390.0))
-    arc_drop = min(52.0, height * 0.055)
+    center_y = height * 0.50 + min(24.0, height * 0.025)
+    rx = min(width * 0.37, max(tile_w * 3.5, 470.0))
+    ry = min(height * 0.32, max(tile_h * 1.92, 225.0))
 
-    top_row = list(apps[:5])
-    bottom_row = list(apps[5:])
-    row1_base_y = max(145.0, height * 0.31)
-    row2_base_y = row1_base_y + tile_h + max(34.0, height * 0.045)
-
-    def _row_norms(count):
-        if count <= 1:
-            return (0.0,)
-        step = 2.0 / (count - 1)
-        return tuple(-1.0 + i * step for i in range(count))
-
+    count = max(1, len(apps))
     rects = {}
-    for row_apps, base_y, span_x in (
-        (top_row, row1_base_y, half_span_x),
-        (bottom_row, row2_base_y, half_span_x * 0.94),
-    ):
-        if not row_apps:
-            continue
-        for app, norm_x in zip(row_apps, _row_norms(len(row_apps))):
-            cx = center_x + span_x * norm_x
-            cy = base_y - arc_drop * (1.0 - 0.75 * (norm_x ** 2))
-            rects[app.tile_id] = (
-                int(round(cx - tile_w / 2)),
-                int(round(cy - tile_h / 2)),
-                int(round(cx + tile_w / 2)),
-                int(round(cy + tile_h / 2)),
-            )
+    depths = {}
+    for idx, app in enumerate(apps):
+        theta = float(orbit_angle) + (2.0 * math.pi * idx / count)
+        cx = center_x + rx * math.sin(theta)
+        cy = center_y - ry * math.cos(theta)
+        # Depth in [0.0 (top/rear), 1.0 (bottom/front)]
+        depth = 0.5 * (1.0 - math.cos(theta))
+        rects[app.tile_id] = (
+            int(round(cx - tile_w / 2)),
+            int(round(cy - tile_h / 2)),
+            int(round(cx + tile_w / 2)),
+            int(round(cy + tile_h / 2)),
+        )
+        depths[app.tile_id] = depth
+    return rects, depths
+
+
+def compute_arc_tile_rects(
+    screen_width,
+    screen_height,
+    tile_width=None,
+    tile_height=None,
+    apps=DEFAULT_APPS,
+    orbit_angle=0.0,
+):
+    """Return only tile bounding rects for hit-testing and masks."""
+    rects, _ = compute_arc_tile_layout(
+        screen_width,
+        screen_height,
+        tile_width=tile_width,
+        tile_height=tile_height,
+        apps=apps,
+        orbit_angle=orbit_angle,
+    )
     return rects
 
 
@@ -111,7 +122,11 @@ def map_normalized_to_screen(x, y, screen_width, screen_height, mirrored=True):
 
 
 class DesktopInteractionStateMachine:
-    """Coordinate gestures, pointer hover feedback, and click-to-launch."""
+    """Coordinate gestures, 3D orbital rotation, hover feedback, and click-to-launch."""
+
+    ROTATION_DEADZONE_RAD = 0.16
+    ROTATION_GAIN = 2.6
+    MAX_ORBIT_SPEED_RAD_S = 2.1
 
     def __init__(
         self,
@@ -125,9 +140,23 @@ class DesktopInteractionStateMachine:
         self.cooldown_seconds = max(0.0, float(cooldown_seconds))
         self.dwell_seconds = max(0.0, float(dwell_seconds))
         self.apps = {app.tile_id: app for app in apps}
-        self.tile_rects = compute_arc_tile_rects(self.screen_width, self.screen_height)
+        self._apps_ordered = tuple(apps)
+        self.orbit_angle = 0.0
+        self._last_orbit_at = None
+        self.tile_rects = compute_arc_tile_rects(
+            self.screen_width,
+            self.screen_height,
+            apps=self._apps_ordered,
+            orbit_angle=self.orbit_angle,
+        )
         self.cursor_smoother = cursor_smoother or CursorSmoother(
-            alpha=0.82, deadzone_px=0.8
+            alpha=0.55,
+            deadzone_px=1.0,
+            adaptive=True,
+            min_alpha=0.30,
+            max_alpha=0.90,
+            low_speed_px=6.0,
+            high_speed_px=55.0,
         )
         self.mode = InteractionMode.MONITORING
         self.cursor_xy = None
@@ -151,11 +180,51 @@ class DesktopInteractionStateMachine:
         self.dwell_ready = False
         self.cursor_smoother.reset()
 
+    def _update_orbit_from_roll(self, hand_roll_rad, now):
+        if hand_roll_rad is None:
+            self._last_orbit_at = now
+            return
+        if self._last_orbit_at is None:
+            self._last_orbit_at = now
+            return
+
+        dt = max(0.0, min(0.15, now - self._last_orbit_at))
+        self._last_orbit_at = now
+
+        roll = float(hand_roll_rad)
+        if abs(roll) < self.ROTATION_DEADZONE_RAD or dt <= 0.0:
+            return
+
+        signed = 1.0 if roll > 0 else -1.0
+        magnitude = min(
+            self.MAX_ORBIT_SPEED_RAD_S,
+            (abs(roll) - self.ROTATION_DEADZONE_RAD) * self.ROTATION_GAIN,
+        )
+        self.orbit_angle = (self.orbit_angle + signed * magnitude * dt) % (2.0 * math.pi)
+        self.tile_rects = compute_arc_tile_rects(
+            self.screen_width,
+            self.screen_height,
+            apps=self._apps_ordered,
+            orbit_angle=self.orbit_angle,
+        )
+
     def hit_test(self, point):
         if point is None:
             return None
         px, py = point
-        for tile_id, (x1, y1, x2, y2) in self.tile_rects.items():
+        # Check front-most cards first so hit testing matches visual Z-order
+        _, depths = compute_arc_tile_layout(
+            self.screen_width,
+            self.screen_height,
+            apps=self._apps_ordered,
+            orbit_angle=self.orbit_angle,
+        )
+        ordered = sorted(
+            self.tile_rects.items(),
+            key=lambda item: depths.get(item[0], 0.5),
+            reverse=True,
+        )
+        for tile_id, (x1, y1, x2, y2) in ordered:
             if x1 <= px <= x2 and y1 <= py <= y2:
                 return tile_id
         return None
@@ -188,9 +257,6 @@ class DesktopInteractionStateMachine:
             if self.hovered_app is not None
             else InteractionMode.LAUNCHER_VISIBLE
         )
-
-        # Hover only highlights a tile. Application launch is reserved for a
-        # deliberate physical mouse click or calibrated one-shot air click.
         return [], None
 
     def process_frame(
@@ -199,6 +265,7 @@ class DesktopInteractionStateMachine:
         pointer_norm=None,
         tracking_available=True,
         now=None,
+        hand_roll_rad=None,
     ):
         """Process one stabilized camera result and return UI/action requests."""
         now = time.monotonic() if now is None else float(now)
@@ -211,6 +278,7 @@ class DesktopInteractionStateMachine:
 
         if not tracking_available:
             self._clear_pointer()
+            self._last_orbit_at = None
             if self.mode == InteractionMode.APP_HOVER:
                 self.mode = InteractionMode.LAUNCHER_VISIBLE
             return self._result(actions, selected)
@@ -227,19 +295,22 @@ class DesktopInteractionStateMachine:
                 actions.extend(("HIDE_LAUNCHER", "HIDE_PREVIEW", "FOCUS_DESKTOP"))
                 self.mode = InteractionMode.DESKTOP_MODE
             self._clear_pointer()
+            self._last_orbit_at = None
             return self._result(actions, selected)
 
         if gesture == "OPEN_PALM":
             if not self.launcher_visible:
-                actions.extend(("HIDE_PREVIEW", "SHOW_LAUNCHER"))
-                # OPEN_PALM begins a fresh, intentional launcher session; the
-                # previous app's cooldown must not delay the next selection.
+                actions.extend(("HIDE_PREVIEW", "SHOW_DESKTOP", "SHOW_LAUNCHER"))
                 self.last_launch_at = -1e9
+                self._last_orbit_at = now
+            else:
+                self._update_orbit_from_roll(hand_roll_rad, now)
             self.mode = InteractionMode.LAUNCHER_VISIBLE
             self._clear_pointer()
             return self._result(actions, selected)
 
         if gesture == "POINTING":
+            self._last_orbit_at = None
             if self.launcher_visible or self.mode == InteractionMode.DESKTOP_MODE:
                 actions, selected = self._update_pointer(
                     pointer_norm,
@@ -248,17 +319,14 @@ class DesktopInteractionStateMachine:
                 )
             return self._result(actions, selected)
 
-        if gesture == "PINCH":
-            # The camera worker emits a separate calibrated one-shot click.
-            # Keep the last pointed coordinate so that click lands there.
-            return self._result(actions, selected)
-
-        if gesture == "PEACE":
-            # PEACE by itself is a no-op. Retain the index position so the
-            # middle-finger lift/lower click can land on the pointed target.
+        if gesture in ("INDEX_CURL", "PINCH", "PEACE"):
+            # Anchor cursor at its last pointed coordinate while clicking so
+            # index finger curling never drags the cursor off target.
+            self._last_orbit_at = None
             return self._result(actions, selected)
 
         # UNKNOWN and all unassigned gestures clear stale pointer coordinates.
+        self._last_orbit_at = None
         self._clear_pointer()
         if self.mode == InteractionMode.APP_HOVER:
             self.mode = InteractionMode.LAUNCHER_VISIBLE
@@ -306,4 +374,5 @@ class DesktopInteractionStateMachine:
             "hovered_app": self.hovered_app,
             "dwell_ready": self.dwell_ready,
             "selected_app": selected,
+            "orbit_angle": self.orbit_angle,
         }

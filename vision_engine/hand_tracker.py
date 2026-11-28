@@ -42,14 +42,23 @@ class HandTracker:
             return f"{label} ({score:.2f})"
         return str(label)
 
-    def process(self, frame, timestamp_ms):
+    def process(self, frame, timestamp_ms, draw_landmarks=True, inference_max_width=640):
         if timestamp_ms <= self._last_timestamp_ms:
             timestamp_ms = self._last_timestamp_ms + 1
         self._last_timestamp_ms = timestamp_ms
 
-        rgb_frame = cv2.cvtColor(
-            frame, cv2.COLOR_BGR2RGB
-        )
+        height, width = frame.shape[:2]
+        if inference_max_width and width > inference_max_width:
+            scale = inference_max_width / float(width)
+            infer_frame = cv2.resize(
+                frame,
+                (int(inference_max_width), max(1, int(round(height * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+        else:
+            infer_frame = frame
+
+        rgb_frame = cv2.cvtColor(infer_frame, cv2.COLOR_BGR2RGB)
 
         mp_image = mp.Image(
             image_format=mp.ImageFormat.SRGB,
@@ -59,6 +68,9 @@ class HandTracker:
         result = self.detector.detect_for_video(
             mp_image, timestamp_ms
         )
+
+        if not draw_landmarks:
+            return frame, result
 
         annotated = frame.copy()
 

@@ -51,14 +51,22 @@ class TestQtFloatingLauncher(unittest.TestCase):
 
     def test_arc_tile_rects_do_not_overlap_on_laptop_or_desktop_screens(self):
         for w, h in ((1280, 720), (1366, 768), (1920, 1080)):
-            rects = compute_arc_tile_rects(w, h)
-            qrects = [QRect(x1, y1, x2 - x1, y2 - y1) for x1, y1, x2, y2 in rects.values()]
-            for i in range(len(qrects)):
-                for j in range(i + 1, len(qrects)):
-                    self.assertFalse(
-                        qrects[i].intersects(qrects[j]),
-                        f"Overlap on {w}x{h}: {qrects[i]} vs {qrects[j]}",
-                    )
+            for deg in (0, 60, 180):
+                rects = compute_arc_tile_rects(w, h, orbit_angle=deg * 3.14159265 / 180.0)
+                qrects = [QRect(x1, y1, x2 - x1, y2 - y1) for x1, y1, x2, y2 in rects.values()]
+                for i in range(len(qrects)):
+                    for j in range(i + 1, len(qrects)):
+                        self.assertFalse(
+                            qrects[i].intersects(qrects[j]),
+                            f"Overlap on {w}x{h} angle={deg}: {qrects[i]} vs {qrects[j]}",
+                        )
+
+    def test_orbit_rotation_updates_tile_positions_and_renders(self):
+        before = dict(self.window.tile_rects)
+        self.window.show()
+        self.window.set_orbit_angle(0.75)
+        self.window.repaint()
+        self.assertNotEqual(self.window.tile_rects, before)
 
     def test_mouse_click_selects_the_tile_and_exit_ui(self):
         selected = []

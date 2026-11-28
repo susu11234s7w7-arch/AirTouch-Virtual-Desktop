@@ -30,7 +30,9 @@ class TestDesktopInteractionStateMachine(unittest.TestCase):
     def test_open_palm_shows_launcher_and_hides_preview(self):
         result = self.machine.process_frame("OPEN_PALM", now=1.0)
         self.assertEqual(result["mode"], InteractionMode.LAUNCHER_VISIBLE.value)
-        self.assertEqual(result["actions"], ["HIDE_PREVIEW", "SHOW_LAUNCHER"])
+        self.assertEqual(
+            result["actions"], ["HIDE_PREVIEW", "SHOW_DESKTOP", "SHOW_LAUNCHER"]
+        )
 
     def test_fist_enters_desktop_mode_without_minimize_all(self):
         self.machine.process_frame("OPEN_PALM", now=1.0)
@@ -208,8 +210,31 @@ class TestDesktopInteractionStateMachine(unittest.TestCase):
 
     def test_default_smoothing_is_responsive(self):
         machine = DesktopInteractionStateMachine((1920, 1080))
-        self.assertEqual(machine.cursor_smoother.alpha, 0.82)
-        self.assertEqual(machine.cursor_smoother.deadzone_px, 0.8)
+        self.assertEqual(machine.cursor_smoother.alpha, 0.55)
+        self.assertEqual(machine.cursor_smoother.deadzone_px, 1.0)
+        self.assertTrue(machine.cursor_smoother.adaptive)
+
+    def test_hand_roll_orbits_apps_while_open_palm_and_locks_when_pointing(self):
+        self.machine.process_frame("OPEN_PALM", now=1.0, hand_roll_rad=0.0)
+        initial_angle = self.machine.orbit_angle
+        res = self.machine.process_frame("OPEN_PALM", now=1.10, hand_roll_rad=0.65)
+        self.assertGreater(res["orbit_angle"], initial_angle)
+        frozen_angle = res["orbit_angle"]
+
+        # Switching to POINTING locks the orbital ring so aiming is steady
+        pointed = self.machine.process_frame(
+            "POINTING", pointer_norm=(0.5, 0.5), now=1.20, hand_roll_rad=0.80
+        )
+        self.assertEqual(pointed["orbit_angle"], frozen_angle)
+
+    def test_index_curl_anchors_cursor_without_hiding_launcher(self):
+        self.machine.process_frame("OPEN_PALM", now=1.0)
+        pointed = self._point(self.machine, "chrome", 2.0)
+        curled = self.machine.process_frame("INDEX_CURL", pointer_norm=(0.1, 0.9), now=2.05)
+        self.assertEqual(curled["cursor_xy"], pointed["cursor_xy"])
+        self.assertEqual(curled["hovered_app"], "chrome")
+        self.assertEqual(curled["actions"], [])
+        self.assertTrue(self.machine.launcher_visible)
 
 
 if __name__ == "__main__":
