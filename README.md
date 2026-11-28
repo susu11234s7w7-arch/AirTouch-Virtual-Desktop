@@ -23,7 +23,7 @@ Camera capture and MediaPipe run on one dedicated worker thread that owns the ca
 | `FIST` | Hide the preview and launcher, then enter desktop mode; camera tracking continues without Win+D |
 | Hold `PEACE` | No command; the cursor stays at its last pointed position |
 | `UNKNOWN` or tracking loss | Hide the air cursor, cancel hover feedback, and block clicks |
-| Turn the hand to show its back | Safely exit AirTouch and release the camera after a stable orientation change |
+| `OPEN_PALM` ➡️ immediate flip to back of open hand | Safely exit AirTouch and release the camera (`BACK_OF_HAND`); never closes otherwise |
 | Other gestures | No command |
 
 The deep-navy 3D floating command deck contains **Antigravity**, **VS Code**, **Google Chrome**, **Telegram**, **Psiphon VPN**, **PyCharm**, **File Explorer**, **Microsoft Edge**, **Calculator**, and **Windows Settings**, popping out smoothly in 3D when `OPEN_PALM` is detected. A successful launch hides the launcher and leaves the camera worker active. Exit UI is available on the launcher and in the system tray.

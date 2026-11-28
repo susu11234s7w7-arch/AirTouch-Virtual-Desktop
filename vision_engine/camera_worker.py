@@ -111,10 +111,13 @@ class CameraWorker(QThread):
                     hand = hands[0]
                     recognition = recognizer.recognize(hand)
                     raw_gesture = recognition["gesture"]
-                    orientation_gesture = orientation_detector.update(
-                        hand, raw_gesture
-                    )
                     finger_states = recognition.get("finger_states", {})
+                    orientation_gesture = orientation_detector.update(
+                        hand,
+                        raw_gesture,
+                        finger_states=finger_states,
+                        now=now,
+                    )
                     middle_click = middle_click_detector.update(
                         finger_states,
                         tracking_available=True,
@@ -165,6 +168,7 @@ class CameraWorker(QThread):
                         pinch_pending = False
                 else:
                     recognizer.recognize(None)
+                    orientation_detector.update(None, "UNKNOWN", now=now)
                     middle_click_detector.update(
                         None, tracking_available=False, now=now
                     )
