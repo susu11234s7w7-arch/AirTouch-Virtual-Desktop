@@ -45,6 +45,10 @@ def execute_windows_command(executor, command):
     """Execute only explicitly approved Windows app commands."""
     allowed_commands = {
         "MINIMIZE_ALL": executor.minimize_all,
+        "OPEN_ANTIGRAVITY": executor.open_antigravity,
+        "OPEN_TELEGRAM": executor.open_telegram,
+        "OPEN_PSIPHON": executor.open_psiphon,
+        "OPEN_PYCHARM": executor.open_pycharm,
         "OPEN_CHROME": executor.open_chrome,
         "OPEN_VSCODE": executor.open_vscode,
         "OPEN_EXPLORER": executor.open_explorer,

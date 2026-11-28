@@ -27,33 +27,72 @@ class LauncherApp:
 
 
 DEFAULT_APPS = (
-    LauncherApp("chrome", "Google Chrome", "OPEN_CHROME", "C", (66, 133, 244)),
-    LauncherApp("vscode", "Visual Studio Code", "OPEN_VSCODE", "<> ", (0, 122, 204)),
-    LauncherApp("explorer", "File Explorer", "OPEN_EXPLORER", "▰", (255, 190, 75)),
-    LauncherApp("edge", "Microsoft Edge", "OPEN_EDGE", "e", (0, 170, 190)),
-    LauncherApp("settings", "Windows Settings", "OPEN_SETTINGS", "⚙", (150, 165, 190)),
+    LauncherApp("antigravity", "Antigravity", "OPEN_ANTIGRAVITY", "AG", (56, 189, 248)),
+    LauncherApp("vscode", "VS Code", "OPEN_VSCODE", "</>", (37, 150, 255)),
+    LauncherApp("chrome", "Google Chrome", "OPEN_CHROME", "CR", (72, 160, 255)),
+    LauncherApp("telegram", "Telegram", "OPEN_TELEGRAM", "TG", (42, 171, 238)),
+    LauncherApp("psiphon", "Psiphon VPN", "OPEN_PSIPHON", "VPN", (244, 92, 92)),
+    LauncherApp("pycharm", "PyCharm", "OPEN_PYCHARM", "PC", (45, 212, 191)),
+    LauncherApp("explorer", "File Explorer", "OPEN_EXPLORER", "DIR", (251, 191, 36)),
+    LauncherApp("edge", "Microsoft Edge", "OPEN_EDGE", "ED", (34, 211, 238)),
+    LauncherApp("calculator", "Calculator", "OPEN_CALCULATOR", "CAL", (99, 230, 170)),
+    LauncherApp("settings", "Settings", "OPEN_SETTINGS", "CFG", (148, 163, 184)),
 )
 
 
-def compute_arc_tile_rects(screen_width, screen_height, tile_width=132, tile_height=150):
-    """Place five app hit regions on an upper semicircle around screen center."""
-    width = max(1, int(screen_width))
-    height = max(1, int(screen_height))
-    radius = min(270.0, width * 0.27, height * 0.27)
+def compute_arc_tile_rects(
+    screen_width,
+    screen_height,
+    tile_width=None,
+    tile_height=None,
+    apps=DEFAULT_APPS,
+):
+    """Place app hit regions in a responsive 2-tier curved 3D command arc."""
+    width = max(320, int(screen_width))
+    height = max(240, int(screen_height))
+
+    tile_w = (
+        int(tile_width)
+        if tile_width is not None
+        else max(112, min(142, int(width * 0.082)))
+    )
+    tile_h = (
+        int(tile_height)
+        if tile_height is not None
+        else max(124, min(152, int(height * 0.145)))
+    )
+
     center_x = width / 2.0
-    center_y = height / 2.0 + min(45.0, height * 0.04)
-    angles = (-70.0, -35.0, 0.0, 35.0, 70.0)
+    half_span_x = min(width * 0.34, max(tile_w * 2.65, 390.0))
+    arc_drop = min(52.0, height * 0.055)
+
+    top_row = list(apps[:5])
+    bottom_row = list(apps[5:])
+    row1_base_y = max(145.0, height * 0.31)
+    row2_base_y = row1_base_y + tile_h + max(34.0, height * 0.045)
+
+    def _row_norms(count):
+        if count <= 1:
+            return (0.0,)
+        step = 2.0 / (count - 1)
+        return tuple(-1.0 + i * step for i in range(count))
+
     rects = {}
-    for app, angle in zip(DEFAULT_APPS, angles):
-        theta = angle * 3.141592653589793 / 180.0
-        x = center_x + radius * math.sin(theta)
-        y = center_y - radius * math.cos(theta)
-        rects[app.tile_id] = (
-            int(round(x - tile_width / 2)),
-            int(round(y - tile_height / 2)),
-            int(round(x + tile_width / 2)),
-            int(round(y + tile_height / 2)),
-        )
+    for row_apps, base_y, span_x in (
+        (top_row, row1_base_y, half_span_x),
+        (bottom_row, row2_base_y, half_span_x * 0.94),
+    ):
+        if not row_apps:
+            continue
+        for app, norm_x in zip(row_apps, _row_norms(len(row_apps))):
+            cx = center_x + span_x * norm_x
+            cy = base_y - arc_drop * (1.0 - 0.75 * (norm_x ** 2))
+            rects[app.tile_id] = (
+                int(round(cx - tile_w / 2)),
+                int(round(cy - tile_h / 2)),
+                int(round(cx + tile_w / 2)),
+                int(round(cy + tile_h / 2)),
+            )
     return rects
 
 

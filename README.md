@@ -5,7 +5,7 @@ AirTouch is a Windows hand-gesture controller built with OpenCV, MediaPipe, and 
 ## Camera preview and desktop overlay
 
 - **Camera preview:** A separate Qt window shows the mirrored camera image and tracked hand landmarks during monitoring.
-- **Windows desktop launcher:** A separate PySide6 frameless, translucent, always-on-top overlay. It is not drawn into the preview. Its shaped window region accepts input only over the app cards and Exit UI control; transparent gaps pass input to desktop windows.
+- **Windows desktop launcher:** A separate PySide6 frameless, translucent, always-on-top deep-navy 3D floating launcher with staggered spring pop-out animation (`OPEN_PALM`) and 3D hover elevation. Its shaped window region accepts input only over the console header, app cards, and Exit UI control; transparent gaps pass input to desktop windows.
 - **Air cursor:** A separate full-screen transparent, click-through layer shows a glowing yellow cursor anywhere on the desktop while POINTING is stable. It also moves the native Windows pointer so clicks can target launcher tiles and normal app controls such as a window's close button.
 
 Camera capture and MediaPipe run on one dedicated worker thread that owns the camera. Qt windows and app-launch callbacks run independently. Hovering only highlights a tile; it never launches an app by itself. Raise and lower the middle finger while pointing to click. The saved empirical PINCH calibration remains unchanged and provides an additional calibrated click gesture.
@@ -26,7 +26,7 @@ Camera capture and MediaPipe run on one dedicated worker thread that owns the ca
 | Turn the hand to show its back | Safely exit AirTouch and release the camera after a stable orientation change |
 | Other gestures | No command |
 
-The floating arc contains Google Chrome, Visual Studio Code, File Explorer, Microsoft Edge, and Windows Settings. A successful launch hides the launcher and leaves the camera worker active. Exit UI is available on the launcher and in the system tray.
+The deep-navy 3D floating command deck contains **Antigravity**, **VS Code**, **Google Chrome**, **Telegram**, **Psiphon VPN**, **PyCharm**, **File Explorer**, **Microsoft Edge**, **Calculator**, and **Windows Settings**, popping out smoothly in 3D when `OPEN_PALM` is detected. A successful launch hides the launcher and leaves the camera worker active. Exit UI is available on the launcher and in the system tray.
 
 ## Install and run (PowerShell)
 

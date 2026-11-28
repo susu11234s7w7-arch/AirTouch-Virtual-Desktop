@@ -5,6 +5,106 @@ import subprocess
 from pathlib import Path
 
 
+def resolve_app_executable(tile_id):
+    """Resolve the Windows executable path for supported launcher apps."""
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
+    app_data = Path(os.environ.get("APPDATA", ""))
+    user_profile = Path(os.environ.get("USERPROFILE", ""))
+    program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    program_files_x86 = Path(
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    )
+    windows_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+
+    if tile_id == "antigravity":
+        candidates = (
+            local_app_data / "Programs/antigravity/Antigravity.exe",
+            local_app_data / "Programs/Antigravity IDE/Antigravity IDE.exe",
+        )
+        for path in candidates:
+            if path.is_file():
+                return str(path)
+        return shutil.which("antigravity")
+
+    if tile_id == "telegram":
+        candidates = (
+            app_data / "Telegram Desktop/Telegram.exe",
+            local_app_data / "Telegram Desktop/Telegram.exe",
+            program_files / "Telegram Desktop/Telegram.exe",
+        )
+        for path in candidates:
+            if path.is_file():
+                return str(path)
+        return shutil.which("Telegram.exe") or shutil.which("Telegram")
+
+    if tile_id == "psiphon":
+        search_dirs = (
+            Path(r"D:\تطبيقات\psiphon-"),
+            Path(r"D:\تطبيقات"),
+            user_profile / "Desktop",
+            user_profile / "Downloads",
+            local_app_data / "Psiphon3",
+        )
+        for directory in search_dirs:
+            if directory.is_dir():
+                matches = sorted(
+                    (
+                        p
+                        for p in directory.glob("*psiphon*.exe")
+                        if p.is_file() and p.suffix.lower() == ".exe"
+                    ),
+                    reverse=True,
+                )
+                if matches:
+                    return str(matches[0])
+        return shutil.which("psiphon3.exe") or shutil.which("psiphon.exe")
+
+    if tile_id == "pycharm":
+        for root in (program_files / "JetBrains", local_app_data / "Programs"):
+            if root.is_dir():
+                matches = sorted(root.glob("PyCharm*/bin/pycharm64.exe"), reverse=True)
+                if matches and matches[0].is_file():
+                    return str(matches[0])
+        return shutil.which("pycharm64.exe") or shutil.which("pycharm")
+
+    static_candidates = {
+        "chrome": (
+            program_files / "Google/Chrome/Application/chrome.exe",
+            program_files_x86 / "Google/Chrome/Application/chrome.exe",
+            local_app_data / "Google/Chrome/Application/chrome.exe",
+        ),
+        "vscode": (
+            local_app_data / "Programs/Microsoft VS Code/Code.exe",
+            program_files / "Microsoft VS Code/Code.exe",
+            program_files_x86 / "Microsoft VS Code/Code.exe",
+        ),
+        "edge": (
+            program_files / "Microsoft/Edge/Application/msedge.exe",
+            program_files_x86 / "Microsoft/Edge/Application/msedge.exe",
+        ),
+        "explorer": (windows_root / "explorer.exe",),
+        "calculator": (windows_root / "System32/calc.exe",),
+        "notepad": (windows_root / "System32/notepad.exe",),
+        "settings": (windows_root / "ImmersiveControlPanel/SystemSettings.exe",),
+    }
+
+    for path in static_candidates.get(tile_id, ()):
+        if path.is_file():
+            return str(path)
+
+    which_names = {
+        "chrome": ("chrome.exe", "chrome"),
+        "vscode": ("code",),
+        "edge": ("msedge.exe", "msedge"),
+    }
+    for name in which_names.get(tile_id, ()):
+        found = shutil.which(name)
+        if found:
+            return found
+
+    return None
+
+
 class WindowsCommandExecutor:
     """Execute explicitly approved desktop and application commands on Windows."""
 
@@ -28,54 +128,63 @@ class WindowsCommandExecutor:
         return "MINIMIZE_ALL executed"
 
     def find_vscode(self):
-        """Find the Visual Studio Code executable."""
-        candidates = [
-            Path(os.environ.get("LOCALAPPDATA", ""))
-            / "Programs/Microsoft VS Code/Code.exe",
-            Path(os.environ.get("ProgramFiles", ""))
-            / "Microsoft VS Code/Code.exe",
-            Path(os.environ.get("ProgramFiles(x86)", ""))
-            / "Microsoft VS Code/Code.exe",
-        ]
-
-        for path in candidates:
-            if path.is_file():
-                return str(path)
-
-        return shutil.which("code")
+        return resolve_app_executable("vscode")
 
     def find_chrome(self):
-        """Find the Google Chrome executable without invoking a shell."""
-        candidates = [
-            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-            / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-            / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("LOCALAPPDATA", ""))
-            / "Google/Chrome/Application/chrome.exe",
-        ]
-        for path in candidates:
-            if path.is_file():
-                return str(path)
-        return shutil.which("chrome.exe") or shutil.which("chrome")
+        return resolve_app_executable("chrome")
 
     def find_edge(self):
-        """Find Microsoft Edge's executable."""
-        candidates = [
-            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-            / "Microsoft/Edge/Application/msedge.exe",
-            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-            / "Microsoft/Edge/Application/msedge.exe",
-        ]
-        for path in candidates:
-            if path.is_file():
-                return str(path)
-        return shutil.which("msedge.exe") or shutil.which("msedge")
+        return resolve_app_executable("edge")
 
-    def _launch_system_app(self, executable, command_name):
+    def find_antigravity(self):
+        return resolve_app_executable("antigravity")
+
+    def find_telegram(self):
+        return resolve_app_executable("telegram")
+
+    def find_psiphon(self):
+        return resolve_app_executable("psiphon")
+
+    def find_pycharm(self):
+        return resolve_app_executable("pycharm")
+
+    def _launch_system_app(self, executable, command_name, set_cwd=False):
         """Launch a standard Windows executable via subprocess."""
-        subprocess.Popen([executable])
+        kwargs = {}
+        if set_cwd:
+            exe_path = Path(executable)
+            if exe_path.parent.is_dir():
+                kwargs["cwd"] = str(exe_path.parent)
+        subprocess.Popen([executable], **kwargs)
         return f"{command_name} executed"
+
+    def open_antigravity(self):
+        """Launch Antigravity IDE when installed."""
+        executable = self.find_antigravity()
+        if not executable:
+            return "ANTIGRAVITY_NOT_FOUND"
+        return self._launch_system_app(executable, "OPEN_ANTIGRAVITY", set_cwd=True)
+
+    def open_telegram(self):
+        """Launch Telegram Desktop when installed."""
+        executable = self.find_telegram()
+        if not executable:
+            return "TELEGRAM_NOT_FOUND"
+        return self._launch_system_app(executable, "OPEN_TELEGRAM", set_cwd=True)
+
+    def open_psiphon(self):
+        """Launch Psiphon VPN when installed."""
+        executable = self.find_psiphon()
+        if not executable:
+            return "PSIPHON_NOT_FOUND"
+        return self._launch_system_app(executable, "OPEN_PSIPHON", set_cwd=True)
+
+    def open_pycharm(self):
+        """Launch JetBrains PyCharm when installed."""
+        executable = self.find_pycharm()
+        if not executable:
+            return "PYCHARM_NOT_FOUND"
+        return self._launch_system_app(executable, "OPEN_PYCHARM", set_cwd=True)
 
     def open_vscode(self):
         """Launch VS Code or display a missing-installation warning."""
@@ -131,6 +240,10 @@ if __name__ == "__main__":
 
     cli_actions = {
         "minimize": executor.minimize_all,
+        "antigravity": executor.open_antigravity,
+        "telegram": executor.open_telegram,
+        "psiphon": executor.open_psiphon,
+        "pycharm": executor.open_pycharm,
         "chrome": executor.open_chrome,
         "vscode": executor.open_vscode,
         "explorer": executor.open_explorer,
