@@ -321,7 +321,7 @@ class DesktopInteractionStateMachine:
 
         if gesture in ("THUMBS_UP", "INDEX_CURL", "PINCH", "PEACE"):
             # Anchor cursor at its last pointed coordinate while clicking so
-            # raising the thumb or transitioning fingers never drags off target.
+            # raising the middle finger or transitioning fingers never drags off target.
             self._last_orbit_at = None
             return self._result(actions, selected)
 

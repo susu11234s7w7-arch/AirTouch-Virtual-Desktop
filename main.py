@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
 )
 
-from vision_engine.camera_worker import CameraWorker
 from vision_engine.air_mouse import left_click, move_system_cursor
+from vision_engine.camera_worker import CameraWorker
 from vision_engine.desktop_interaction import (
     DesktopInteractionStateMachine,
     InteractionMode,
@@ -29,6 +29,7 @@ from vision_engine.qt_floating_launcher import (
     CameraPreviewWindow,
     FloatingLauncherWindow,
 )
+from vision_engine.touch_input import WindowsTouchInjector
 from windows_command_executor import WindowsCommandExecutor
 
 
@@ -62,6 +63,39 @@ def execute_windows_command(executor, command):
     if action is None:
         raise ValueError(f"Unauthorized command: {command}")
     return action()
+
+
+def dispatch_air_tap(
+    touch_injector,
+    point,
+    screen_origin=(0, 0),
+    dpi_scale=1.0,
+    move_cursor_fn=move_system_cursor,
+    click_fn=left_click,
+):
+    """Send native touch tap first, falling back to mouse click if blocked."""
+    origin_x, origin_y = int(screen_origin[0]), int(screen_origin[1])
+    touch_point = (
+        round((point[0] + origin_x) * dpi_scale),
+        round((point[1] + origin_y) * dpi_scale),
+    )
+    touch_sent = bool(touch_injector.tap(touch_point))
+    fallback_sent = False
+    if not touch_sent:
+        move_cursor_fn(point, screen_origin=(origin_x, origin_y))
+        fallback_sent = bool(click_fn())
+    method = (
+        "touch"
+        if touch_sent
+        else ("mouse_fallback" if fallback_sent else "failed")
+    )
+    return {
+        "method": method,
+        "sent": bool(touch_sent or fallback_sent),
+        "touch_sent": touch_sent,
+        "mouse_fallback": fallback_sent,
+        "touch_point": touch_point,
+    }
 
 
 class SessionEventLog:
@@ -137,6 +171,11 @@ class AirTouchController(QObject):
         self.log = SessionEventLog(
             Path("results") / "airtouch_sessions" / f"session_{session_stamp}.csv"
         )
+        self.touch_injector = WindowsTouchInjector()
+        self.log.record(
+            "TOUCH_INPUT",
+            f"available={self.touch_injector.available}; error={self.touch_injector.error}",
+        )
         self.preview = CameraPreviewWindow()
         self.launcher = FloatingLauncherWindow(screen_geometry)
         self.air_cursor = AirCursorWindow(screen_geometry)
@@ -148,7 +187,7 @@ class AirTouchController(QObject):
         self.last_tracking = None
         self.last_hover = None
         self.last_stable_gesture = None
-        self.last_thumbs_press_active = False
+        self.last_middle_press_active = False
         self.last_orbit_angle = 0.0
         self.last_valid_cursor_xy = None
         self.is_shutting_down = False
@@ -215,6 +254,8 @@ class AirTouchController(QObject):
     @Slot(object)
     def _on_frame_update(self, frame):
         tracking = bool(frame["tracking"])
+        if not tracking:
+            self.touch_injector.release()
         if tracking != self.last_tracking:
             self.last_tracking = tracking
             self.log.record(
@@ -228,16 +269,23 @@ class AirTouchController(QObject):
             self.last_stable_gesture = stable
             self.log.record("STABLE_GESTURE", stable)
 
-        thumbs_press_active = bool(frame.get("thumbs_press_active", False))
-        if thumbs_press_active != self.last_thumbs_press_active:
-            self.last_thumbs_press_active = thumbs_press_active
+        middle_press_active = bool(frame.get("middle_press_active", False))
+        if middle_press_active != self.last_middle_press_active:
+            self.last_middle_press_active = middle_press_active
             self.log.record(
-                "THUMBS_UP_STATE",
-                "RAISED" if thumbs_press_active else "RELEASED",
+                "MIDDLE_FINGER_STATE",
+                "RAISED" if middle_press_active else "LOWERED",
             )
 
+        gesture_for_state = stable
+        if (
+            stable == "TWO_HANDS_OPEN_PALM"
+            and not frame.get("both_hands_open_palms", False)
+        ):
+            gesture_for_state = "UNKNOWN"
+
         result = self.state_machine.process_frame(
-            stable,
+            gesture_for_state,
             pointer_norm=frame["pointer_norm"],
             tracking_available=tracking,
             hand_roll_rad=frame.get("hand_roll_rad"),
@@ -253,8 +301,8 @@ class AirTouchController(QObject):
             self.last_valid_cursor_xy = None
 
         click_sources = []
-        if frame.get("thumbs_click_triggered", False):
-            click_sources.append("THUMBS_UP")
+        if frame.get("middle_tap_triggered", False):
+            click_sources.append("MIDDLE_FINGER_TAP")
         if frame.get("pinch_triggered", False):
             click_sources.append("CALIBRATED_PINCH")
         if click_sources:
@@ -271,21 +319,33 @@ class AirTouchController(QObject):
             )
             if click_allowed:
                 point = click_point
-                move_system_cursor(
+                screen = self.app.primaryScreen()
+                scale = float(screen.devicePixelRatio()) if screen is not None else 1.0
+                tap_result = dispatch_air_tap(
+                    self.touch_injector,
                     point,
-                    screen_origin=(self.screen_geometry.x(), self.screen_geometry.y()),
+                    screen_origin=(
+                        self.screen_geometry.x(),
+                        self.screen_geometry.y(),
+                    ),
+                    dpi_scale=scale,
                 )
-                sent = left_click()
+                touch_point = tap_result["touch_point"]
                 self.log.record(
-                    "AIR_MOUSE_CLICK",
-                    f"sources={'+'.join(click_sources)}; sent={sent}; "
-                    f"x={point[0]}; y={point[1]}; "
+                    "AIR_TOUCH_TAP",
+                    f"sources={'+'.join(click_sources)}; method={tap_result['method']}; "
+                    f"sent={tap_result['sent']}; "
+                    f"touch_sent={tap_result['touch_sent']}; "
+                    f"mouse_fallback={tap_result['mouse_fallback']}; "
+                    f"x={touch_point[0]}; y={touch_point[1]}; "
+                    f"logical_x={point[0]}; logical_y={point[1]}; "
                     f"hovered={result['hovered_app']}; "
-                    f"pinch_ratio={frame.get('pinch_ratio')}",
+                    f"pinch_ratio={frame.get('pinch_ratio')}; "
+                    f"error={self.touch_injector.error}",
                 )
             else:
                 self.log.record(
-                    "AIR_MOUSE_CLICK_BLOCKED",
+                    "AIR_TOUCH_BLOCKED",
                     f"sources={'+'.join(click_sources)}; stable={stable}; "
                     f"tracking={tracking}; "
                     f"mode={self.state_machine.mode.value}; "
@@ -320,10 +380,6 @@ class AirTouchController(QObject):
                 point[0] + self.screen_geometry.x(),
                 point[1] + self.screen_geometry.y(),
             )
-            move_system_cursor(
-                point,
-                screen_origin=(self.screen_geometry.x(), self.screen_geometry.y()),
-            )
             self.air_cursor.set_cursor_position(screen_point)
         else:
             self.air_cursor.hide_cursor()
@@ -333,13 +389,13 @@ class AirTouchController(QObject):
                 self.launcher.set_status(f"Opening {app.label}...")
             elif result["dwell_ready"]:
                 label = self.state_machine.apps[result["hovered_app"]].label
-                self.launcher.set_status(f"{label} highlighted — raise thumb (THUMBS_UP) to click")
+                self.launcher.set_status(f"{label} highlighted — raise middle finger to touch")
             elif result["hovered_app"] is not None:
                 label = self.state_machine.apps[result["hovered_app"]].label
-                self.launcher.set_status(f"{label} — raise thumb (THUMBS_UP) to click")
+                self.launcher.set_status(f"{label} — raise middle finger to touch")
             elif result["hovered_app"] is None:
                 self.launcher.set_status(
-                    "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
+                    "Rotate palm to orbit apps • Point & raise middle finger to touch"
                 )
 
         self._apply_actions(result["actions"], result["selected_app"])
@@ -363,7 +419,7 @@ class AirTouchController(QObject):
             elif action == "SHOW_LAUNCHER":
                 self.air_cursor.hide_cursor()
                 self.launcher.set_status(
-                    "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
+                    "Rotate palm to orbit apps • Point & raise middle finger to touch"
                 )
                 self.launcher.set_orbit_angle(self.state_machine.orbit_angle)
                 self.launcher.show_animated()
@@ -431,6 +487,7 @@ class AirTouchController(QObject):
         if self.is_shutting_down:
             return
         self.is_shutting_down = True
+        self.touch_injector.release()
         self.state_machine.close()
         self.log.record("SHUTDOWN", "Exit UI requested")
         self.tray.hide()

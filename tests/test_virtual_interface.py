@@ -221,7 +221,7 @@ class TestAirTouchVirtualDesktop(unittest.TestCase):
 
     def test_two_open_palms_exit_requires_stabilization_and_both_hands_open(self):
         self.assertTrue(is_open_palm_recognition({"gesture": "OPEN_PALM"}))
-        self.assertTrue(
+        self.assertFalse(
             is_open_palm_recognition(
                 {
                     "gesture": "UNKNOWN",
@@ -247,14 +247,13 @@ class TestAirTouchVirtualDesktop(unittest.TestCase):
         )
 
         stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
-        # Brief 2-frame detection must NOT exit
-        for t in (1.0, 1.1):
-            res = stabilizer.update("TWO_HANDS_OPEN_PALM", t)
+        # Brief multi-frame hold under 1.0s / 10 frames must NOT exit
+        for idx in range(9):
+            res = stabilizer.update("TWO_HANDS_OPEN_PALM", 1.0 + idx * 0.1)
             self.assertNotEqual(res["stable_gesture"], "TWO_HANDS_OPEN_PALM")
 
-        # Sustained 5+ frames over >= 0.35s triggers TWO_HANDS_OPEN_PALM exit
-        for t in (1.2, 1.3, 1.4):
-            res = stabilizer.update("TWO_HANDS_OPEN_PALM", t)
+        # Sustained 10+ frames spanning >= 1.0s triggers TWO_HANDS_OPEN_PALM exit
+        res = stabilizer.update("TWO_HANDS_OPEN_PALM", 2.05)
         self.assertEqual(res["stable_gesture"], "TWO_HANDS_OPEN_PALM")
 
     def test_virtual_app_dock_dwell_and_ignores_pinch(self):

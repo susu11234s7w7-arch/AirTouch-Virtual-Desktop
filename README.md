@@ -14,14 +14,15 @@ AirTouch is a Windows hand-gesture controller built with OpenCV, MediaPipe, and 
 | --- | --- |
 | `OPEN_PALM` | Hide preview, reveal Windows desktop, and pop out the 3D navy app launcher |
 | Rotate / tilt `OPEN_PALM` left or right | Revolve / orbit the 10 3D app cards around the ring |
-| `POINTING` | Move the smooth adaptive air cursor and elevate hovered app cards in 3D |
-| Raise thumb (`THUMBS_UP`, other 4 fingers folded) | Anchor cursor steady on target and send one clean left click / open hovered app |
-| Calibrated `PINCH` while pointing | Also sends one native left click at the current cursor position |
+| `POINTING` | Move the smooth touch target marker and elevate hovered app cards in 3D |
+| Raise middle finger while pointing (`PEACE`) | Send one native Windows touch tap at the target (with Win32 left-click fallback if blocked). Return to `POINTING` to arm the next tap; holding it does not repeat taps. |
+| Calibrated `PINCH` while pointing | Also sends one native Windows touch tap (or left-click fallback) at the current target |
 | Stable physical mouse click | Select the clicked app tile as a fallback |
 | `FIST` | Hide the preview and launcher, then enter desktop mode; camera tracking continues |
-| Hold `PEACE` | No command; the cursor stays anchored at its last pointed position |
-| `UNKNOWN` or tracking loss | Hide the air cursor, cancel hover feedback, and block clicks |
-| Raise **BOTH open palms** together (0.35s) | Safely exit AirTouch and release the camera (`TWO_HANDS_OPEN_PALM`); single-hand flips never close |
+| Raise thumb (`THUMBS_UP`) | Keep the cursor anchored; does not click |
+| Hold `PEACE` | Touch target stays anchored; no repeated taps |
+| `UNKNOWN` or tracking loss | Hide the touch target, cancel hover feedback, and block touch input |
+| Hold **BOTH open palms** in view for 1 second | Exit AirTouch and release the camera (`TWO_HANDS_OPEN_PALM`); moving or turning one hand cannot trigger exit |
 
 The deep-navy 3D orbital launcher contains **Antigravity**, **VS Code**, **Google Chrome**, **Telegram**, **Psiphon VPN**, **PyCharm**, **File Explorer**, **Microsoft Edge**, **Calculator**, and **Windows Settings**. A successful launch hides the launcher and leaves the camera worker active. Exit UI is available on the launcher and in the system tray.
 
@@ -45,12 +46,14 @@ From the project root:
 ```text
 vision_engine/
   air_mouse.py                   Native Win32 cursor movement and click injection
+  touch_input.py                 Native Windows touch injection for air taps
+  middle_finger_tap.py           POINTING -> PEACE middle-finger one-shot tap detector
   camera_worker.py               Single-owner camera/MediaPipe QThread worker
   desktop_interaction.py         3D orbital layout, state machine, and rotation logic
   qt_floating_launcher.py        Deep-navy 3D pop-out launcher, air cursor, and preview
   index_curl_click.py            Index finger half-curl one-shot click detector
   gesture_stabilizer.py          Debounce stable gesture events
-  hand_orientation.py            Immediate OPEN_PALM -> back-of-hand exit sequence
+  hand_orientation.py            Legacy orientation detector, not used for application exit
   gesture_classifier.py          Scale-invariant gesture & half-curl classifier
   gesture_recognition.py         MediaPipe landmark adapter
   hand_tracker.py                MediaPipe video pipeline with fast inference scaling

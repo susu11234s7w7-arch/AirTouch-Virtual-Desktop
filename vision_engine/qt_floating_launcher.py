@@ -76,7 +76,7 @@ class FloatingLauncherWindow(QWidget):
 
         self.hovered_tile = None
         self.dwell_ready = False
-        self.status = "Rotate palm to orbit apps • Point & raise thumb (THUMBS_UP) to click"
+        self.status = "Rotate palm to orbit apps • Point & raise middle finger to touch"
         self._icons = self._load_native_icons()
 
         self._open_progress = 1.0
@@ -489,7 +489,7 @@ class FloatingLauncherWindow(QWidget):
 
 
 class AirCursorWindow(QWidget):
-    """Full-screen visual cursor that never intercepts desktop mouse input."""
+    """Full-screen touch target marker that never intercepts desktop input."""
 
     def __init__(self, screen_geometry, parent=None):
         flags = (
@@ -501,7 +501,7 @@ class AirCursorWindow(QWidget):
         super().__init__(parent, flags)
         self.screen_geometry = screen_geometry
         self.setGeometry(screen_geometry)
-        self.setWindowTitle("AirTouch Air Cursor")
+        self.setWindowTitle("AirTouch Virtual Touch Point")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -533,25 +533,13 @@ class AirCursorWindow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         center = self.cursor_local
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 207, 0, 62))
-        painter.drawEllipse(center, 29, 29)
-        painter.setBrush(QColor(255, 226, 92, 52))
-        painter.drawEllipse(center, 21, 21)
+        painter.setBrush(QColor(255, 207, 0, 44))
+        painter.drawEllipse(center, 28, 28)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        arrow = QPolygon(
-            [
-                center,
-                center + QPoint(5, 30),
-                center + QPoint(12, 23),
-                center + QPoint(19, 35),
-                center + QPoint(24, 32),
-                center + QPoint(17, 20),
-                center + QPoint(28, 18),
-            ]
-        )
-        painter.setPen(QPen(QColor(74, 55, 0, 250), 2))
-        painter.setBrush(QColor(255, 214, 0, 255))
-        painter.drawPolygon(arrow)
+        painter.setPen(QPen(QColor(255, 214, 0, 245), 3))
+        painter.drawEllipse(center, 16, 16)
+        painter.setPen(QPen(QColor(255, 244, 180, 220), 2))
+        painter.drawEllipse(center, 5, 5)
         painter.end()
 
 

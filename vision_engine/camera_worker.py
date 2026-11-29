@@ -13,23 +13,14 @@ from vision_engine.gesture_recognition import GestureRecognition
 from vision_engine.gesture_stabilizer import GESTURE_STABILIZATION, GestureStabilizer
 from vision_engine.hand_tracker import HandTracker
 from vision_engine.pinch_calibrator import PinchCalibrationConfig, PinchCalibrator
-from vision_engine.thumbs_up_click import ThumbsUpClickDetector
+from vision_engine.middle_finger_tap import MiddleFingerTapDetector
 
 
 def is_open_palm_recognition(recognition):
-    """Return True when a hand recognition output represents an open palm."""
+    """Return True only for an explicitly classified open palm."""
     if not isinstance(recognition, dict):
         return False
-    if recognition.get("gesture") == "OPEN_PALM":
-        return True
-    states = recognition.get("finger_states")
-    if isinstance(states, dict):
-        four_fingers = all(
-            bool(states.get(name, False))
-            for name in ("index", "middle", "ring", "pinky")
-        )
-        return four_fingers and int(recognition.get("extended_fingers", 0)) >= 4
-    return False
+    return recognition.get("gesture") == "OPEN_PALM"
 
 
 class CameraWorker(QThread):
@@ -76,7 +67,7 @@ class CameraWorker(QThread):
             self.logEvent.emit("HAND_TRACKER", "MediaPipe VIDEO task ready")
             recognizer = GestureRecognition()
             secondary_recognizer = GestureRecognition()
-            thumbs_click_detector = ThumbsUpClickDetector()
+            middle_tap_detector = MiddleFingerTapDetector()
             stabilizer = GestureStabilizer(GESTURE_STABILIZATION)
             pinch_config = (
                 PinchCalibrationConfig.load(self.pinch_config_path)
@@ -126,11 +117,12 @@ class CameraWorker(QThread):
                 tracking = bool(hands)
                 pointer_norm = None
                 hand_roll_rad = None
+                both_open_palms = False
                 pinch_active = False
                 pinch_clicked = False
                 pinch_ratio = None
-                thumbs_click_triggered = False
-                thumbs_press_active = False
+                middle_tap_triggered = False
+                middle_press_active = False
 
                 if tracking:
                     hand = hands[0]
@@ -154,24 +146,11 @@ class CameraWorker(QThread):
                     )
 
                     if both_open_palms:
-                        thumbs_click_detector.reset()
+                        middle_tap_detector.reset()
                         pinch_calibrator.update(None, now=now)
                         pinch_pending = False
                         effective_raw = "TWO_HANDS_OPEN_PALM"
                     else:
-                        thumbs_click = thumbs_click_detector.update(
-                            raw_gesture,
-                            tracking_available=True,
-                            now=now,
-                        )
-                        thumbs_click_triggered = thumbs_click["click_triggered"]
-                        thumbs_press_active = thumbs_click["press_active"]
-                        if thumbs_click_triggered:
-                            self.logEvent.emit(
-                                "THUMBS_UP_CLICK",
-                                "index cursor click; thumb raised with remaining fingers folded",
-                            )
-
                         other_open = any(
                             finger_states.get(name, False)
                             for name in ("middle", "ring", "pinky")
@@ -196,6 +175,19 @@ class CameraWorker(QThread):
 
                     stable = stabilizer.update(effective_raw, now)
                     stable_gesture = stable["stable_gesture"]
+                    if not both_open_palms:
+                        middle_tap = middle_tap_detector.update(
+                            stable_gesture,
+                            tracking_available=True,
+                            now=now,
+                        )
+                        middle_tap_triggered = middle_tap["click_triggered"]
+                        middle_press_active = middle_tap["press_active"]
+                        if middle_tap_triggered:
+                            self.logEvent.emit(
+                                "MIDDLE_FINGER_TAP_CLICK",
+                                "index cursor click; middle finger raised while pointing",
+                            )
                     if (
                         not both_open_palms
                         and stable_gesture == "PINCH"
@@ -209,7 +201,7 @@ class CameraWorker(QThread):
                 else:
                     recognizer.recognize(None)
                     secondary_recognizer.classifier.reset()
-                    thumbs_click_detector.update(
+                    middle_tap_detector.update(
                         "UNKNOWN", tracking_available=False, now=now
                     )
                     pinch_result = pinch_calibrator.update(None, now=now)
@@ -239,14 +231,15 @@ class CameraWorker(QThread):
                         "stable_gesture": stable_gesture,
                         "tracking": tracking,
                         "hands_count": len(hands),
+                        "both_hands_open_palms": both_open_palms,
                         "landmark_count": landmark_count,
                         "pointer_norm": pointer_norm,
                         "hand_roll_rad": hand_roll_rad,
                         "pinch_active": pinch_active,
                         "pinch_triggered": pinch_clicked,
                         "pinch_ratio": pinch_ratio,
-                        "thumbs_click_triggered": thumbs_click_triggered,
-                        "thumbs_press_active": thumbs_press_active,
+                        "middle_tap_triggered": middle_tap_triggered,
+                        "middle_press_active": middle_press_active,
                         "elapsed": now - started,
                     }
                 )

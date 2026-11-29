@@ -18,15 +18,15 @@ The initial Qt window is the mirrored camera preview. Camera capture and MediaPi
 1. Confirm the camera preview appears and `results/airtouch_sessions/session_*.csv` records `CAMERA_INITIALIZED`.
 2. Hold `FIST`. Confirm the preview and launcher hide, the state becomes `DESKTOP_MODE`, and later tracking events continue. Confirm there is no `MINIMIZE_ALL`/Win+D event.
 3. Hold `OPEN_PALM`. Confirm the camera preview stays hidden and the translucent topmost app arc appears over the desktop.
-4. Use POINTING and confirm the glowing yellow cursor is visible both on and outside the app cards. Verify the native pointer follows it and each card highlights without launching.
-5. While pointing at one card, raise the middle finger briefly and lower it. Confirm one native left click selects the app. Hold PEACE and verify it does not click again.
-6. After an app opens, point at a normal window control such as its close button and repeat the middle-finger lift/lower. Confirm the control receives the click. Calibrated PINCH remains an alternate click.
-7. Verify a held PEACE pose, UNKNOWN, and tracking loss never issue clicks; on loss the cursor hides and stale coordinates cannot be clicked.
-8. Turn the hand from the initial palm-facing pose to show its back and hold. Confirm AirTouch exits only after the orientation change is stable and releases the camera.
+4. Use POINTING and confirm the glowing yellow touch target is visible both on and outside the app cards. Verify each card highlights without launching.
+5. While pointing at one card, raise the middle finger briefly and lower it. Confirm one Windows touch tap selects the app. Hold PEACE and verify it does not send another tap.
+6. After an app opens, point at a normal window control such as its close button and repeat the middle-finger lift/lower. Confirm the control receives touch input. Calibrated PINCH remains an alternate touch tap.
+7. Verify a held PEACE pose, UNKNOWN, and tracking loss never issue touch input; on loss the touch target hides and stale coordinates cannot be touched.
+8. Move and rotate one hand, including turning its back toward the camera. Confirm this never exits AirTouch. Hold both open palms in view for one second and confirm the app exits and releases the camera.
 9. Use **Exit UI** or the system-tray menu as explicit shutdown fallbacks.
 10. Test Chrome, VS Code, Explorer, Edge, and Settings on the Windows installation. A missing app must be reported as `NOT TESTED` rather than counted as success.
 
-The saved empirical PINCH calibration file is loaded by the camera worker and is not changed at runtime. Its one-shot signal remains an alternate click path. The middle-finger tap has its own short lift/lower state machine and cooldown.
+The saved empirical PINCH calibration file is loaded by the camera worker and is not changed at runtime. Its one-shot signal remains an alternate touch-tap path. The middle-finger tap has its own short lift/lower state machine and cooldown. Windows receives `InjectTouchInput` contact down/up events; the hand-tracking marker is only a visual aiming aid.
 
 ## Diagnostic mode
 

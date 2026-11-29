@@ -9,8 +9,8 @@ GESTURE_STABILIZATION = {
     "INDEX_CURL": {"frames": 2, "seconds": 0.015},
     "PINCH": {"frames": 2, "seconds": 0.015},
     "THUMBS_UP": {"frames": 2, "seconds": 0.020},
-    # Raising both open palms is an intentional exit gesture; require a steady hold.
-    "TWO_HANDS_OPEN_PALM": {"frames": 5, "seconds": 0.350},
+    # Require an intentional one-second hold of two explicitly recognized palms.
+    "TWO_HANDS_OPEN_PALM": {"frames": 10, "seconds": 1.0},
     "BACK_OF_HAND": {"frames": 5, "seconds": 0.300},
     "UNKNOWN": {"frames": 3, "seconds": 0.090},
 }
